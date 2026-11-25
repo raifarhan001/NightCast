@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useCallback } from "react";
-import Hls from "hls.js";
+import type Hls from "hls.js";
 import {
   Play,
   Pause,
@@ -48,6 +48,13 @@ interface PlayerProps {
   onEnded?: () => void;
   startAt?: number;
   onError?: () => void;
+  onSwitchServer?: () => void;
+  partySync?: {
+    seq: number;
+    isPlaying: boolean;
+    seconds: number;
+    forceSeek?: boolean;
+  } | null;
 }
 
 /* Custom 10s Rewind Icon with centered "10" */
@@ -147,7 +154,9 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
   onProgress,
   onEnded,
   startAt = 0,
-  onError
+  onError,
+  onSwitchServer,
+  partySync = null,
 }: PlayerProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -156,6 +165,14 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
   const volumeBarRef = useRef<HTMLDivElement>(null);
   const controlsTimerRef = useRef<NodeJS.Timeout | null>(null);
   const clickTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const lastUiSecondRef = useRef<number>(-1);
+
+  useEffect(() => {
+    return () => {
+      if (controlsTimerRef.current) clearTimeout(controlsTimerRef.current);
+      if (clickTimerRef.current) clearTimeout(clickTimerRef.current);
+    };
+  }, []);
 
   const initialStartAtRef = useRef<number>(startAt);
   const onErrorRef = useRef(onError);
@@ -191,6 +208,7 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [retrySeed, setRetrySeed] = useState(0);
   const [showControls, setShowControls] = useState(true);
 
   // Scrubber & Seeking States
@@ -204,15 +222,10 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [qualityLevels, setQualityLevels] = useState<Array<{ id: number; label: string; height?: number }>>([]);
   const [currentQualityId, setCurrentQualityId] = useState<number>(-1); // -1 is Auto
-  const [currentQualityLabel, setCurrentQualityLabel] = useState<string>("720p");
+  const [currentQualityLabel, setCurrentQualityLabel] = useState<string>("Auto");
 
-  // Audio Tracks
-  const [audioTracks, setAudioTracks] = useState<AudioTrackData[]>(() => {
-    return playbackData?.audio_tracks || [
-      { id: "hi", language: "hi", label: "Hindi Dubbed (हिंदी)", default: true },
-      { id: "en", language: "en", label: "English / Original", default: false }
-    ];
-  });
+  // Audio Tracks (populated dynamically from HLS manifest when available)
+  const [audioTracks, setAudioTracks] = useState<AudioTrackData[]>(() => playbackData?.audio_tracks || []);
   const [currentAudio, setCurrentAudio] = useState<number | string>("en");
 
   // Reset & show controls on activity
@@ -228,124 +241,180 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
     }, 3500);
   }, [isPlaying, isSettingsOpen]);
 
-  // HLS / Video Stream Initializer
+  // Zero-reload native Watch Party micro-sync for HLS streams
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !rawUrl) return;
+    if (!video || !partySync || !isEffectiveHls) return;
+    const drift = Math.abs((video.currentTime || 0) - (partySync.seconds || 0));
+    if (partySync.forceSeek || drift > 2.2) {
+      try {
+        video.currentTime = Math.max(0, partySync.seconds || 0);
+      } catch {}
+    }
+    if (partySync.isPlaying) {
+      if (video.paused) video.play().catch(() => {});
+    } else if (!video.paused) {
+      video.pause();
+    }
+  }, [partySync, isEffectiveHls]);
+
+  // HLS / Video Stream Initializer (lazy-loads hls.js only when streaming .m3u8)
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !rawUrl || !isEffectiveHls) return;
 
     let hls: Hls | null = null;
+    let cancelled = false;
+    let onLoadedMetadata: (() => void) | null = null;
+    let onVideoError: (() => void) | null = null;
+
     setIsLoading(true);
     setErrorMsg(null);
+    setQualityLevels([]);
 
-    if (isEffectiveHls && Hls.isSupported() && rawUrl.includes(".m3u8")) {
-      hls = new Hls({
-        debug: false,
-        enableWorker: true,
-        lowLatencyMode: true,
-        backBufferLength: 60
-      });
-
-      hls.loadSource(rawUrl);
-      hls.attachMedia(video);
-
-      hls.on(Hls.Events.MANIFEST_PARSED, (_, data) => {
-        setIsLoading(false);
-        const seekTime = initialStartAtRef.current;
-        if (seekTime > 0) {
-          video.currentTime = seekTime;
-          initialStartAtRef.current = 0;
-        }
-
-        // Parse HLS Quality levels
-        if (data.levels && data.levels.length > 0) {
-          const parsed = data.levels.map((lvl, idx) => ({
-            id: idx,
-            label: lvl.height ? `${lvl.height}p` : `Level ${idx + 1}`,
-            height: lvl.height
-          }));
-          setQualityLevels(parsed);
-          const autoHeight = data.levels[0]?.height || 720;
-          setCurrentQualityLabel(`${autoHeight}p`);
-        }
-
-        // Parse HLS Audio Tracks
-        if (hls && hls.audioTracks && hls.audioTracks.length > 0) {
-          const parsedTracks: AudioTrackData[] = hls.audioTracks.map((t: any, idx: number) => ({
-            id: idx,
-            language: t.lang || "en",
-            label: t.name || (t.lang ? t.lang.toUpperCase() : `Audio ${idx + 1}`)
-          }));
-          setAudioTracks(parsedTracks);
-          setCurrentAudio(hls.audioTrack);
-        }
-
-        video.play().then(() => {
-          setIsPlaying(true);
-        }).catch(() => {
-          setIsPlaying(false);
-        });
-      });
-
-      hls.on(Hls.Events.LEVEL_SWITCHED, (_, data) => {
-        if (hls && hls.levels && hls.levels[data.level]) {
-          const lvl = hls.levels[data.level];
-          setCurrentQualityLabel(lvl.height ? `${lvl.height}p` : "Auto");
-        }
-      });
-
-      hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (_, data) => {
-        setCurrentAudio(data.id);
-      });
-
-      hls.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal) {
-          switch (data.type) {
-            case Hls.ErrorTypes.NETWORK_ERROR:
-              hls?.startLoad();
-              break;
-            case Hls.ErrorTypes.MEDIA_ERROR:
-              hls?.recoverMediaError();
-              break;
-            default:
-              setErrorMsg("Playback error. Server source is currently unavailable.");
+    if (rawUrl.includes(".m3u8")) {
+      import("hls.js")
+        .then(({ default: HlsClass }) => {
+          if (cancelled || !videoRef.current) return;
+          if (!HlsClass.isSupported()) {
+            // Native HLS (Safari / iOS)
+            video.src = rawUrl;
+            onLoadedMetadata = () => {
+              setIsLoading(false);
+              const seekTime = initialStartAtRef.current;
+              if (seekTime > 0) {
+                video.currentTime = seekTime;
+                initialStartAtRef.current = 0;
+              }
+              setCurrentQualityLabel("Auto");
+            };
+            onVideoError = () => {
+              setErrorMsg("Failed to load video stream.");
               onErrorRef.current?.();
-              hls?.destroy();
-              break;
+            };
+            video.addEventListener("loadedmetadata", onLoadedMetadata);
+            video.addEventListener("error", onVideoError);
+            return;
           }
-        }
-      });
 
-      hlsRef.current = hls;
+          hls = new HlsClass({
+            debug: false,
+            enableWorker: true,
+            lowLatencyMode: true,
+            backBufferLength: 60,
+          });
+
+          hls.loadSource(rawUrl);
+          hls.attachMedia(video);
+
+          hls.on(HlsClass.Events.MANIFEST_PARSED, (_, data) => {
+            setIsLoading(false);
+            const seekTime = initialStartAtRef.current;
+            if (seekTime > 0) {
+              video.currentTime = seekTime;
+              initialStartAtRef.current = 0;
+            }
+
+            if (data.levels && data.levels.length > 0) {
+              const parsed = data.levels.map((lvl, idx) => ({
+                id: idx,
+                label: lvl.height ? `${lvl.height}p` : `Level ${idx + 1}`,
+                height: lvl.height,
+              }));
+              setQualityLevels(parsed);
+              const autoHeight = data.levels[0]?.height;
+              setCurrentQualityLabel(autoHeight ? `${autoHeight}p` : "Auto");
+            }
+
+            if (hls && hls.audioTracks && hls.audioTracks.length > 0) {
+              const parsedTracks: AudioTrackData[] = hls.audioTracks.map((t: any, idx: number) => ({
+                id: idx,
+                language: t.lang || "en",
+                label: t.name || (t.lang ? t.lang.toUpperCase() : `Audio ${idx + 1}`),
+              }));
+              setAudioTracks(parsedTracks);
+              setCurrentAudio(hls.audioTrack);
+            }
+
+            video.play().then(() => {
+              setIsPlaying(true);
+            }).catch(() => {
+              setIsPlaying(false);
+            });
+          });
+
+          hls.on(HlsClass.Events.LEVEL_SWITCHED, (_, data) => {
+            if (hls && hls.levels && hls.levels[data.level]) {
+              const lvl = hls.levels[data.level];
+              setCurrentQualityLabel(lvl.height ? `${lvl.height}p` : "Auto");
+            }
+          });
+
+          hls.on(HlsClass.Events.AUDIO_TRACK_SWITCHED, (_, data) => {
+            setCurrentAudio(data.id);
+          });
+
+          hls.on(HlsClass.Events.ERROR, (_, data) => {
+            if (data.fatal) {
+              switch (data.type) {
+                case HlsClass.ErrorTypes.NETWORK_ERROR:
+                  hls?.startLoad();
+                  break;
+                case HlsClass.ErrorTypes.MEDIA_ERROR:
+                  hls?.recoverMediaError();
+                  break;
+                default:
+                  setErrorMsg("Playback error. Server source is currently unavailable.");
+                  onErrorRef.current?.();
+                  hls?.destroy();
+                  break;
+              }
+            }
+          });
+
+          hlsRef.current = hls;
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setErrorMsg("Failed to initialize video engine.");
+            onErrorRef.current?.();
+          }
+        });
     } else {
       // Direct MP4 or Apple Safari native HLS
       video.src = rawUrl;
-      video.addEventListener("loadedmetadata", () => {
+      onLoadedMetadata = () => {
         setIsLoading(false);
         const seekTime = initialStartAtRef.current;
         if (seekTime > 0) {
           video.currentTime = seekTime;
           initialStartAtRef.current = 0;
         }
-        setCurrentQualityLabel("720p");
-      });
-      video.addEventListener("error", () => {
+        setCurrentQualityLabel("HD");
+      };
+      onVideoError = () => {
         setErrorMsg("Failed to load video stream.");
         onErrorRef.current?.();
-      });
+      };
+      video.addEventListener("loadedmetadata", onLoadedMetadata);
+      video.addEventListener("error", onVideoError);
     }
 
     return () => {
+      cancelled = true;
+      if (onLoadedMetadata) video.removeEventListener("loadedmetadata", onLoadedMetadata);
+      if (onVideoError) video.removeEventListener("error", onVideoError);
       if (hls) {
         hls.destroy();
         hlsRef.current = null;
       }
     };
-  }, [rawUrl, isEffectiveHls]);
+  }, [rawUrl, isEffectiveHls, retrySeed]);
 
   // Video Native Event Handlers
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !isEffectiveHls) return;
 
     const onPlay = () => setIsPlaying(true);
     const onPause = () => setIsPlaying(false);
@@ -353,10 +422,15 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
     const onCanPlay = () => setIsLoading(false);
     const onTimeUpdate = () => {
       if (!isDraggingSeek) {
-        setCurrentTime(video.currentTime);
+        const floored = Math.floor(video.currentTime);
+        if (floored !== lastUiSecondRef.current) {
+          lastUiSecondRef.current = floored;
+          setCurrentTime(video.currentTime);
+        }
       }
       if (video.buffered.length > 0) {
-        setBuffered(video.buffered.end(video.buffered.length - 1));
+        const nextBuf = video.buffered.end(video.buffered.length - 1);
+        setBuffered((prev) => (Math.abs(nextBuf - prev) >= 1 ? nextBuf : prev));
       }
     };
     const onDurationChange = () => setDuration(video.duration || 0);
@@ -382,12 +456,12 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
       video.removeEventListener("durationchange", onDurationChange);
       video.removeEventListener("ended", handleEnded);
     };
-  }, [isDraggingSeek, onEnded]);
+  }, [isDraggingSeek, onEnded, isEffectiveHls]);
 
   // Periodic Progress Reporting for Continue Watching
   useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    if (!video || !isEffectiveHls) return;
 
     const interval = setInterval(() => {
       if (!video.paused && video.duration > 0) {
@@ -396,7 +470,7 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
     }, 5000);
 
     return () => clearInterval(interval);
-  }, []);
+  }, [isEffectiveHls]);
 
   // Fullscreen Detection
   useEffect(() => {
@@ -641,6 +715,7 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
           break;
         case "escape":
           if (isSettingsOpen) {
+            e.stopPropagation();
             setIsSettingsOpen(false);
           }
           break;
@@ -680,33 +755,9 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
           allowFullScreen
           scrolling="no"
           title="NightCast Media Player"
-          referrerPolicy="origin"
+          referrerPolicy="no-referrer"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
         />
-        {audioTracks.length > 0 && (
-          <div className="absolute top-4 right-4 z-20 flex gap-1.5 bg-black/80 backdrop-blur-md p-1 rounded-full border border-white/10">
-            {audioTracks.map((track, idx) => {
-              const isSelected =
-                currentAudio === track.id ||
-                currentAudio === idx ||
-                (track.id === "hi" && currentAudio === "hi") ||
-                (track.id === "en" && currentAudio === "en");
-              return (
-                <button
-                  key={track.id || idx}
-                  onClick={() => setCurrentAudio(track.id)}
-                  className={`px-3 py-1 text-xs rounded-full font-sans font-bold uppercase transition-all cursor-pointer ${
-                    isSelected
-                      ? "bg-[#22C55E] text-black shadow-md font-extrabold"
-                      : "text-white/70 hover:text-white bg-transparent"
-                  }`}
-                >
-                  {track.label || `Audio ${idx + 1}`}
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
     );
   }
@@ -742,7 +793,7 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
       {isLoading && !errorMsg && (
         <div className="absolute inset-0 flex items-center justify-center bg-black/50 backdrop-blur-[2px] z-20 pointer-events-none">
           <div className="flex flex-col items-center gap-3">
-            <div className="w-14 h-14 rounded-full border-3 border-[#39AEA9]/20 border-t-[#39AEA9] animate-spin shadow-[0_0_20px_rgba(57,174,169,0.5)]" />
+            <div className="w-14 h-14 rounded-full border-[3px] border-[#39AEA9]/20 border-t-[#39AEA9] animate-spin shadow-[0_0_20px_rgba(57,174,169,0.5)]" />
             <span className="text-white/80 font-mono text-xs tracking-wider uppercase">Loading Stream...</span>
           </div>
         </div>
@@ -750,28 +801,40 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
 
       {/* Fatal Error State */}
       {errorMsg && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/85 z-30 p-6">
+        <div className="absolute inset-0 flex items-center justify-center bg-black/90 z-30 p-6" role="alert">
           <div className="flex flex-col items-center gap-3 max-w-md text-center">
-            <div className="w-12 h-12 rounded-full bg-red-500/15 border border-red-500/30 flex items-center justify-center">
-              <AlertTriangle className="w-6 h-6 text-red-400" />
+            <div className="w-12 h-12 rounded-full bg-rose-500/15 border border-rose-500/35 flex items-center justify-center">
+              <AlertTriangle className="w-6 h-6 text-rose-400" />
             </div>
-            <p className="text-white font-bold text-sm">Stream Error</p>
-            <p className="text-white/60 text-xs">{errorMsg}</p>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setErrorMsg(null);
-                setIsLoading(true);
-                if (videoRef.current) {
-                  videoRef.current.load();
-                  videoRef.current.play().catch(() => {});
-                }
-              }}
-              className="mt-2 flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-semibold cursor-pointer transition-all"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Retry Playback</span>
-            </button>
+            <p className="text-white font-bold text-sm">Video Unavailable</p>
+            <p className="text-white/70 text-xs">{errorMsg}</p>
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setErrorMsg(null);
+                  setIsLoading(true);
+                  setRetrySeed((s) => s + 1);
+                }}
+                className="flex items-center gap-2 px-4 min-h-[40px] py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold cursor-pointer transition-all"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Retry Video</span>
+              </button>
+              {onSwitchServer && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSwitchServer();
+                  }}
+                  className="flex items-center gap-2 px-4 min-h-[40px] py-2 rounded-full bg-[#39AEA9] hover:bg-[#49c5bf] text-[#070D14] text-xs font-bold cursor-pointer transition-all"
+                >
+                  <span>Switch Source</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -787,7 +850,7 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
               e.stopPropagation();
               togglePlay();
             }}
-            className="w-18 h-18 sm:w-20 sm:h-20 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/25 flex items-center justify-center text-white shadow-[0_0_35px_rgba(0,0,0,0.8)] pointer-events-auto hover:scale-108 active:scale-95 transition-all cursor-pointer group/center"
+            className="w-[72px] h-[72px] sm:w-20 sm:h-20 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md border border-white/25 flex items-center justify-center text-white shadow-[0_0_35px_rgba(0,0,0,0.8)] pointer-events-auto hover:scale-[1.08] active:scale-95 transition-all cursor-pointer group/center"
             title="Play"
           >
             <Play className="w-8 h-8 fill-white text-white ml-1 group-hover/center:scale-110 transition-transform" />
@@ -839,7 +902,29 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
               onTouchStart={handleSeekTouchStart}
               onMouseMove={handleSeekMouseMove}
               onMouseLeave={handleSeekMouseLeave}
-              className="relative w-full h-3 flex items-center cursor-pointer group/scrub focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9] rounded-full"
+              onKeyDown={(e) => {
+                if (!duration) return;
+                if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleSkip(-10);
+                } else if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  handleSkip(10);
+                } else if (e.key === "Home") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (videoRef.current) videoRef.current.currentTime = 0;
+                  setCurrentTime(0);
+                } else if (e.key === "End") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (videoRef.current) videoRef.current.currentTime = duration;
+                  setCurrentTime(duration);
+                }
+              }}
+              className="relative w-full h-11 -my-3.5 flex items-center cursor-pointer group/scrub focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9] rounded-full"
             >
               {/* Background Track */}
               <div className="w-full h-[3.5px] group-hover/scrub:h-[5px] bg-white/25 rounded-full overflow-hidden transition-all duration-150">
@@ -966,6 +1051,25 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
                   const pos = (e.clientX - rect.left) / rect.width;
                   handleVolumeChange(pos);
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleVolumeChange(volume - 0.1);
+                  } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleVolumeChange(volume + 0.1);
+                  } else if (e.key === "Home") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleVolumeChange(0);
+                  } else if (e.key === "End") {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    handleVolumeChange(1);
+                  }
+                }}
                 className="hidden sm:flex relative w-14 sm:w-20 h-4 items-center cursor-pointer group/vol focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9] rounded-full"
                 title={`Volume: ${Math.round((isMuted ? 0 : volume) * 100)}%`}
               >
@@ -1006,7 +1110,7 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
                   <Settings className="w-4 h-4" />
 
                   {/* Teal Badge */}
-                  <span className="absolute -top-1.5 -right-1.5 bg-[#39AEA9] text-[#0B131B] text-[8px] font-black px-1.5 py-0.2 rounded-full shadow-md leading-tight select-none">
+                  <span className="absolute -top-1.5 -right-1.5 bg-[#39AEA9] text-[#0B131B] text-[8px] font-black px-1.5 py-0.5 rounded-full shadow-md leading-tight select-none">
                     {currentQualityLabel}
                   </span>
                 </button>
@@ -1064,7 +1168,7 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
                               <Languages className="w-3.5 h-3.5 text-[#39AEA9]" />
                               <span>Audio</span>
                             </span>
-                            <span className="text-white/60 font-mono text-[11px] bg-white/10 px-2 py-0.5 rounded-full truncate max-w-24">
+                            <span className="text-white/75 font-mono text-[11px] bg-white/10 px-2.5 py-0.5 rounded-full truncate max-w-36">
                               {typeof currentAudio === "number"
                                 ? audioTracks[currentAudio]?.label || "Default"
                                 : currentAudio === "hi"
@@ -1100,31 +1204,23 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
                                 : "hover:bg-white/10 text-white/80"
                             }`}
                           >
-                            <span>Auto</span>
+                            <span>Auto (Adaptive)</span>
                             {currentQualityId === -1 && <Check className="w-3.5 h-3.5" />}
                           </button>
 
-                          {(qualityLevels.length > 0
-                            ? qualityLevels
-                            : [
-                                { id: 0, label: "1080p" },
-                                { id: 1, label: "720p" },
-                                { id: 2, label: "480p" },
-                                { id: 3, label: "360p" }
-                              ]
-                          ).map((lvl) => (
+                          {qualityLevels.map((lvl) => (
                             <button
                               key={lvl.id}
                               type="button"
                               onClick={() => handleQualityChange(lvl.id, lvl.label)}
                               className={`w-full px-2.5 py-1.5 rounded-xl flex items-center justify-between text-xs transition-colors cursor-pointer ${
-                                currentQualityLabel === lvl.label
+                                currentQualityId === lvl.id
                                   ? "bg-[#39AEA9]/20 text-[#39AEA9] font-bold"
                                   : "hover:bg-white/10 text-white/80"
                               }`}
                             >
                               <span>{lvl.label}</span>
-                              {currentQualityLabel === lvl.label && <Check className="w-3.5 h-3.5" />}
+                              {currentQualityId === lvl.id && <Check className="w-3.5 h-3.5" />}
                             </button>
                           ))}
                         </div>

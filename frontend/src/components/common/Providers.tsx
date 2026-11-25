@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MotionConfig } from 'framer-motion';
 import { useUserStore } from '../../store/userStore';
 import { getStoredToken } from '../../lib/api';
 
@@ -65,24 +66,34 @@ export default function Providers({ children }: { children: React.ReactNode }) {
       }
     };
 
+    const handleAuthClear = () => {
+      queryClient.clear();
+    };
+
     if (typeof window !== 'undefined') {
       window.addEventListener('unhandledrejection', handleRejection, true);
+      window.addEventListener('nightcast:auth-reset', handleAuthClear);
+      window.addEventListener('nightcast:auth-expired', handleAuthClear);
     }
 
     return () => {
       if (timeoutId) clearTimeout(timeoutId);
       if (typeof window !== 'undefined') {
         window.removeEventListener('unhandledrejection', handleRejection, true);
+        window.removeEventListener('nightcast:auth-reset', handleAuthClear);
+        window.removeEventListener('nightcast:auth-expired', handleAuthClear);
       }
     };
-  }, [initialize]);
+  }, [initialize, queryClient]);
 
   return (
-    <QueryClientProvider client={queryClient}>
-      <SpatialNavigationProvider>
-        {children}
-        <ToastNotification />
-      </SpatialNavigationProvider>
-    </QueryClientProvider>
+    <MotionConfig reducedMotion="user" transition={{ type: 'spring', stiffness: 320, damping: 30, mass: 0.85 }}>
+      <QueryClientProvider client={queryClient}>
+        <SpatialNavigationProvider>
+          {children}
+          <ToastNotification />
+        </SpatialNavigationProvider>
+      </QueryClientProvider>
+    </MotionConfig>
   );
 }

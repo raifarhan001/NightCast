@@ -454,21 +454,12 @@ export function removeWatchProgress(
       } catch {}
     };
 
-    // 3. Purge across all known continue watching scopes
+    // 3. Purge only the active profile's scope and shared legacy keys (never other profiles' scopes)
     const targetStorageKey = getStorageKey(profileId);
     purgeKey(targetStorageKey);
-    purgeKey('nightcast_cw_guest');
-    purgeKey(GLOBAL_LEGACY_KEY);
-
-    // Also scan all localStorage keys to remove from any existing profile scope
-    try {
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && (k.startsWith('nightcast_cw_') || k === GLOBAL_LEGACY_KEY)) {
-          purgeKey(k);
-        }
-      }
-    } catch {}
+    if (targetStorageKey === 'nightcast_cw_guest') {
+      purgeKey(GLOBAL_LEGACY_KEY);
+    }
 
     // 4. Clean legacy VidLink storage as well
     try {
@@ -500,5 +491,95 @@ export function clearAllWatchProgress(profileId?: string | null): void {
     notifyProgressUpdate({ clearedAll: true, profileId });
   } catch (e) {
     console.error("Error clearing watch progress", e);
+  }
+}
+
+export interface LocalWatchlistItem {
+  id: string | number;
+  media_id: string;
+  media_type: 'movie' | 'tv';
+  title: string;
+  poster_path?: string | null;
+  backdrop_path?: string | null;
+  vote_average?: number;
+  release_date?: string;
+}
+
+const WATCHLIST_LEGACY_KEY = 'nightcast_watchlist';
+
+export function getWatchlistStorageKey(profileId?: string | null): string {
+  const eff = getEffectiveProfileId(profileId);
+  return `nightcast_watchlist_${eff}`;
+}
+
+export function readWatchlistMap(profileId?: string | null): Record<string, LocalWatchlistItem> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const key = getWatchlistStorageKey(profileId);
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    }
+    // Migrate legacy global key only for guest scope to prevent cross-profile bleed
+    if (getEffectiveProfileId(profileId) === 'guest') {
+      const legacyRaw = localStorage.getItem(WATCHLIST_LEGACY_KEY);
+      if (legacyRaw) {
+        const legacyParsed = JSON.parse(legacyRaw);
+        if (legacyParsed && typeof legacyParsed === 'object' && !Array.isArray(legacyParsed)) {
+          localStorage.setItem(key, legacyRaw);
+          localStorage.removeItem(WATCHLIST_LEGACY_KEY);
+          return legacyParsed;
+        }
+      }
+    }
+  } catch {}
+  return {};
+}
+
+export function writeWatchlistMap(
+  map: Record<string, LocalWatchlistItem>,
+  profileId?: string | null
+): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(getWatchlistStorageKey(profileId), JSON.stringify(map));
+  } catch {}
+}
+
+export function upsertLocalWatchlistItem(
+  item: Omit<LocalWatchlistItem, 'media_id'> & { media_id?: string },
+  profileId?: string | null
+): void {
+  const cleanId = getCleanMediaId(item.media_id || item.id);
+  if (!cleanId) return;
+  const map = readWatchlistMap(profileId);
+  map[cleanId] = {
+    ...item,
+    id: cleanId,
+    media_id: cleanId,
+    media_type: item.media_type === 'tv' ? 'tv' : 'movie',
+    title: item.title || 'Untitled',
+  };
+  writeWatchlistMap(map, profileId);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('nightcast:watchlist-update', { detail: { id: cleanId, added: true } }));
+  }
+}
+
+export function removeLocalWatchlistItem(
+  id: string | number,
+  profileId?: string | null
+): void {
+  const cleanId = getCleanMediaId(id);
+  if (!cleanId) return;
+  const map = readWatchlistMap(profileId);
+  if (cleanId in map || String(id) in map) {
+    delete map[cleanId];
+    delete map[String(id)];
+    writeWatchlistMap(map, profileId);
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('nightcast:watchlist-update', { detail: { id: cleanId, added: false } }));
   }
 }

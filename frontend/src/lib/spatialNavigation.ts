@@ -76,13 +76,14 @@ export function isElementVisible(el: HTMLElement): boolean {
   if (el.getAttribute("aria-hidden") === "true") return false;
   if (el.classList.contains("sr-only") && document.activeElement !== el) return false;
 
-  const style = window.getComputedStyle(el);
-  if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+  // Check bounding rect BEFORE calling expensive getComputedStyle()
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
     return false;
   }
 
-  const rect = el.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0;
+  const style = window.getComputedStyle(el);
+  return style.display !== "none" && style.visibility !== "hidden" && style.opacity !== "0";
 }
 
 /**
@@ -303,7 +304,14 @@ export function findNextSpatialElement(
   if (candidates.length <= 1) return null;
 
   const currentRect = currentEl.getBoundingClientRect();
-  const currentScrollContainer = findHorizontalScrollContainer(currentEl);
+  const scrollCache = new Map<HTMLElement, HTMLElement | null>();
+  const getScrollParent = (node: HTMLElement) => {
+    if (scrollCache.has(node)) return scrollCache.get(node) ?? null;
+    const found = findHorizontalScrollContainer(node);
+    scrollCache.set(node, found);
+    return found;
+  };
+  const currentScrollContainer = getScrollParent(currentEl);
 
   let bestCandidate: HTMLElement | null = null;
   let bestScore = Infinity;
@@ -314,7 +322,7 @@ export function findNextSpatialElement(
     const candRect = cand.getBoundingClientRect();
     const isSameContainer =
       currentScrollContainer !== null &&
-      findHorizontalScrollContainer(cand) === currentScrollContainer;
+      getScrollParent(cand) === currentScrollContainer;
 
     const score = calculateSpatialDistance(currentRect, candRect, direction, isSameContainer);
 

@@ -12,7 +12,7 @@ import {
   focusInitialInteractiveElement,
   handleSmartTvBack,
 } from "../../lib/spatialNavigation";
-import { Tv, Compass, CornerDownLeft, ArrowLeft } from "lucide-react";
+import { Tv } from "lucide-react";
 
 interface SpatialNavigationContextType {
   isTvMode: boolean;
@@ -30,6 +30,19 @@ const SpatialNavigationContext = createContext<SpatialNavigationContextType>({
 
 export const useSpatialNavigation = () => useContext(SpatialNavigationContext);
 
+// Dedicated hardware Smart TV remote keys that signal TV input even if UA didn't match
+const HARDWARE_TV_KEYCODES = new Set([19, 20, 21, 22, 23, 179, 461, 10009, 4]);
+const HARDWARE_TV_KEYS = new Set(["Select", "Accept", "GoBack", "MediaPlayPause", "MediaPlay", "MediaPause"]);
+
+function isInteractiveNativeControl(el: HTMLElement | null): boolean {
+  if (!el) return false;
+  const tag = el.tagName;
+  if (tag === "SELECT" || el.isContentEditable) return true;
+  if (tag === "INPUT" && (el as HTMLInputElement).type === "range") return true;
+  const role = el.getAttribute("role");
+  return role === "combobox" || role === "slider" || role === "listbox" || role === "option";
+}
+
 export default function SpatialNavigationProvider({
   children,
 }: {
@@ -38,10 +51,13 @@ export default function SpatialNavigationProvider({
   const router = useRouter();
   const pathname = usePathname();
 
-  // TV mode starts true on TV devices, or turns true on first remote / arrow key press
   const [isTvMode, setIsTvModeState] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
-    return isTvUserAgent();
+    try {
+      return isTvUserAgent() || localStorage.getItem("nightcast_tv_mode") === "true";
+    } catch {
+      return isTvUserAgent();
+    }
   });
 
   const [showTvPill, setShowTvPill] = useState(false);
@@ -49,6 +65,15 @@ export default function SpatialNavigationProvider({
 
   const setTvMode = useCallback((active: boolean) => {
     setIsTvModeState(active);
+    if (typeof window !== "undefined") {
+      try {
+        if (active) {
+          localStorage.setItem("nightcast_tv_mode", "true");
+        } else {
+          localStorage.removeItem("nightcast_tv_mode");
+        }
+      } catch {}
+    }
     if (typeof document !== "undefined") {
       if (active) {
         document.documentElement.setAttribute("data-tv-mode", "true");
@@ -67,6 +92,12 @@ export default function SpatialNavigationProvider({
     }
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (hidePillTimerRef.current) clearTimeout(hidePillTimerRef.current);
+    };
+  }, []);
+
   const focusInitial = useCallback(() => {
     return focusInitialInteractiveElement();
   }, []);
@@ -75,46 +106,39 @@ export default function SpatialNavigationProvider({
     focusAndScrollIntoView(el);
   }, []);
 
-  // Sync data-tv-mode attribute on mount
   useEffect(() => {
     if (isTvMode && typeof document !== "undefined") {
       document.documentElement.setAttribute("data-tv-mode", "true");
     }
   }, [isTvMode]);
 
-  // Route change: automatically focus initial element on each view
   useEffect(() => {
-    // Only auto-focus if in TV Mode or on Smart TV device
     const shouldAutoFocus = isTvMode || isTvUserAgent();
+    if (!shouldAutoFocus) return;
 
-    if (shouldAutoFocus) {
-      // 1. Immediate attempt after DOM commit
-      const t1 = setTimeout(() => {
+    const t1 = setTimeout(() => {
+      focusInitial();
+    }, 180);
+
+    const t2 = setTimeout(() => {
+      const active = document.activeElement;
+      if (!active || active === document.body || !document.querySelector('[data-tv-focused="true"]')) {
         focusInitial();
-      }, 180);
+      }
+    }, 650);
 
-      // 2. Retry after async data / Hero feed mounts
-      const t2 = setTimeout(() => {
-        const active = document.activeElement;
-        if (!active || active === document.body || !document.querySelector('[data-tv-focused="true"]')) {
-          focusInitial();
-        }
-      }, 650);
-
-      return () => {
-        clearTimeout(t1);
-        clearTimeout(t2);
-      };
-    }
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
   }, [pathname, isTvMode, focusInitial]);
 
-  // Mouse / Pointer detection: deactivate TV Mode styling on mouse move or touch
+  // Deactivate TV Mode automatically if user switches to mouse or touch
   useEffect(() => {
     if (typeof window === "undefined") return;
 
     let mouseMoveThreshold = 0;
     const handlePointerMove = () => {
-      // Only switch away from TV mode if mouse actually moves significantly
       mouseMoveThreshold += 1;
       if (mouseMoveThreshold > 3 && isTvMode) {
         setTvMode(false);
@@ -138,121 +162,96 @@ export default function SpatialNavigationProvider({
     };
   }, [isTvMode, setTvMode]);
 
-  // Master D-Pad / Remote Navigation Event Listener
+  // Master D-Pad / Remote Navigation Event Listener — strictly gated to active TV Mode or hardware remote keys
   useEffect(() => {
     if (typeof window === "undefined") return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       const key = e.key;
       const keyCode = e.keyCode;
+      const isHardwareTvKey = HARDWARE_TV_KEYCODES.has(keyCode) || HARDWARE_TV_KEYS.has(key);
 
-      // Identify key type
+      if (!isTvMode && !isHardwareTvKey) {
+        return;
+      }
+
+      if (isHardwareTvKey && !isTvMode) {
+        setTvMode(true);
+      }
+
+      const active = document.activeElement as HTMLElement | null;
+
+      // Never hijack native interactive controls like comboboxes, dropdowns, sliders, or rich editors
+      if (isInteractiveNativeControl(active) || isInteractiveNativeControl(e.target as HTMLElement | null)) {
+        return;
+      }
+
       const isUp = TV_KEY_MAP.UP.includes(key) || TV_NUM_KEY_CODES.UP.includes(keyCode);
       const isDown = TV_KEY_MAP.DOWN.includes(key) || TV_NUM_KEY_CODES.DOWN.includes(keyCode);
       const isLeft = TV_KEY_MAP.LEFT.includes(key) || TV_NUM_KEY_CODES.LEFT.includes(keyCode);
       const isRight = TV_KEY_MAP.RIGHT.includes(key) || TV_NUM_KEY_CODES.RIGHT.includes(keyCode);
       const isArrow = isUp || isDown || isLeft || isRight;
 
-      const isSelect =
-        TV_KEY_MAP.SELECT.includes(key) || TV_NUM_KEY_CODES.SELECT.includes(keyCode);
-      const isBack =
-        TV_KEY_MAP.BACK.includes(key) || TV_NUM_KEY_CODES.BACK.includes(keyCode);
+      const isSelect = TV_KEY_MAP.SELECT.includes(key) || TV_NUM_KEY_CODES.SELECT.includes(keyCode);
+      const isBack = TV_KEY_MAP.BACK.includes(key) || TV_NUM_KEY_CODES.BACK.includes(keyCode);
 
-      // If user pressed any TV navigation key, ensure TV mode is active
-      if (isArrow || isSelect || isBack) {
-        if (!isTvMode) {
-          setTvMode(true);
-        }
-      }
-
-      // -------------------------------------------------------------
-      // 1. Back Button Handling
-      // -------------------------------------------------------------
       if (isBack) {
-        const active = document.activeElement as HTMLInputElement | null;
-        // If typing inside an input and Backspace is pressed, let it delete character unless empty
         if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
-          if (key === "Backspace" && active.value && active.value.length > 0) {
-            return; // Allow native backspace text deletion
+          if (key === "Backspace") {
+            return;
           }
         }
-
         e.preventDefault();
         e.stopPropagation();
         handleSmartTvBack(router);
         return;
       }
 
-      // -------------------------------------------------------------
-      // 2. Spatial Arrow D-Pad Navigation
-      // -------------------------------------------------------------
       if (isArrow) {
-        const active = document.activeElement as HTMLElement | null;
-
-        // If inside an <input> or <textarea>, allow left/right cursor movement unless at boundary
         if (active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA")) {
           const input = active as HTMLInputElement;
           const cursorPos = input.selectionStart ?? 0;
           const textLen = input.value.length;
-
-          if (isLeft && cursorPos > 0) {
-            return; // let cursor move left inside input
+          if ((isLeft && cursorPos > 0) || (isRight && cursorPos < textLen)) {
+            return;
           }
-          if (isRight && cursorPos < textLen) {
-            return; // let cursor move right inside input
-          }
-          // On Up / Down inside input, we allow leaving the input to spatial elements
         }
 
-        // PREVENT DEFAULT: eliminates native jittery page jump-scrolling!
         e.preventDefault();
         e.stopPropagation();
 
-        // Determine Direction
         let dir: Direction = "right";
         if (isUp) dir = "up";
         if (isDown) dir = "down";
         if (isLeft) dir = "left";
-        if (isRight) dir = "right";
 
-        // Current candidate
-        let currentTarget = active;
-        if (!currentTarget || currentTarget === document.body || !currentTarget.isConnected) {
-          // If no active element, focus initial element
+        if (!active || active === document.body || !active.isConnected) {
           focusInitial();
           return;
         }
 
-        // Find next spatial element
-        const next = findNextSpatialElement(currentTarget, dir);
+        const next = findNextSpatialElement(active, dir);
         if (next) {
           focusAndScrollIntoView(next);
         }
         return;
       }
 
-      // -------------------------------------------------------------
-      // 3. OK / Enter / Select Key Handling
-      // -------------------------------------------------------------
       if (isSelect) {
-        const active = document.activeElement as HTMLElement | null;
         if (active && active !== document.body) {
-          // If it's a clickable element or custom role="button", trigger click
-          if (
-            active.tagName === "BUTTON" ||
-            active.tagName === "A" ||
-            active.getAttribute("role") === "button" ||
-            active.hasAttribute("data-tv-card") ||
-            active.tabIndex >= 0
-          ) {
-            // Let native click proceed or dispatch click if custom component
-            if (active.tagName !== "INPUT" && active.tagName !== "TEXTAREA") {
+          // Let native forms/inputs/buttons/links handle standard Enter cleanly
+          if (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "BUTTON" || active.tagName === "A") {
+            if (isHardwareTvKey) {
               e.preventDefault();
               active.click();
             }
+            return;
+          }
+          if (active.getAttribute("role") === "button" || active.hasAttribute("data-tv-card") || active.tabIndex >= 0) {
+            e.preventDefault();
+            active.click();
           }
         } else {
-          // Focus first interactive element if nothing selected
           focusInitial();
         }
       }
@@ -273,7 +272,6 @@ export default function SpatialNavigationProvider({
     >
       {children}
 
-      {/* Discreet TV Remote Navigation Pill Indicator */}
       {isTvMode && showTvPill && (
         <aside
           role="status"

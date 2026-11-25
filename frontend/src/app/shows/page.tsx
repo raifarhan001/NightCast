@@ -15,8 +15,12 @@ const selectTvMedia = (data: MediaItem[]) =>
 function ShowsPageContent() {
   const hasScrolledRef = React.useRef(false);
 
-  // 1. Trending TV Shows
-  const { data: trendingShows = [], isLoading: trendingLoading } = useQuery<MediaItem[]>({
+  const {
+    data: trendingShows = [],
+    isLoading: trendingLoading,
+    isError: trendingError,
+    refetch: refetchTrending,
+  } = useQuery<MediaItem[]>({
     queryKey: ["shows-page-trending"],
     queryFn: () => apiFetch("/api/tmdb/trending?media_type=tv&time_window=week"),
     select: selectTvMedia,
@@ -93,6 +97,24 @@ function ShowsPageContent() {
         <HeroSkeleton />
         <MovieRowSkeleton />
         <MovieRowSkeleton />
+      </div>
+    );
+  }
+
+  if (trendingError && heroItems.length === 0) {
+    return (
+      <div className="w-full min-h-screen bg-[#0B131B] flex flex-col items-center justify-center px-6 text-center space-y-4">
+        <p className="text-base font-bold text-[#F0F0F0]">Unable to load TV Series catalog</p>
+        <p className="text-xs text-[#8FA8AD] max-w-md">
+          The media server could not be reached right now. Please try again.
+        </p>
+        <button
+          type="button"
+          onClick={() => refetchTrending()}
+          className="px-5 py-2.5 rounded-full bg-[#39AEA9] hover:bg-[#4ec5bf] text-[#0B131B] text-xs font-bold cursor-pointer transition"
+        >
+          Retry
+        </button>
       </div>
     );
   }

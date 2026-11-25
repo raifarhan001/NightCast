@@ -256,13 +256,13 @@ class TMDBClient:
             # Trigger fallback immediately
             raise ValueError("TMDB API Key not configured")
 
-        params = dict(params) if params else {}
-        params["api_key"] = self.api_key
+        clean_params = dict(params) if params else {}
+        cache_key = f"tmdb:{endpoint}:{sorted((str(k), str(v)) for k, v in clean_params.items())}"
+        request_params = {**clean_params, "api_key": self.api_key}
 
         url = f"{TMDB_BASE_URL}{endpoint}"
         
-        # Redis / Disk persistent caching layer
-        cache_key = f"tmdb:{endpoint}:{sorted(params.items())}"
+        # Redis / Disk persistent caching layer (never includes API key in cache key)
         try:
             cached_result = await redis_cache.get(cache_key)
             if cached_result:
@@ -274,7 +274,7 @@ class TMDBClient:
         backoffs = [0.2, 0.5]
         for attempt, delay in enumerate(backoffs + [0], start=1):
             try:
-                response = await client.get(url, params=params)
+                response = await client.get(url, params=request_params)
                 response.raise_for_status()
                 data = response.json()
                 try:
@@ -397,8 +397,19 @@ class TMDBClient:
                     "crew": [{"name": "Director A24", "job": "Director"}],
                     "seasons": [{"season_number": 1, "episode_count": 8, "name": "Season 1"}] if not is_movie else None
                 }
-            self._details_cache[cache_key] = item
+            # Do not permanently poison in-memory cache with synthetic mock error fallbacks
             return item
+
+    async def get_collection(self, collection_id: str) -> Dict[str, Any]:
+        """Fetches full TMDB film collection/franchise metadata (cached 24h)."""
+        clean_id = str(collection_id).strip()
+        if not clean_id.isdigit():
+            return {}
+        try:
+            res = await self.get_request(f"/collection/{clean_id}")
+            return res if isinstance(res, dict) else {}
+        except Exception:
+            return {}
 
     async def search(self, query: str, media_type: str = "multi") -> List[Dict[str, Any]]:
         try:
@@ -429,37 +440,30 @@ class TMDBClient:
                     rec_list.append({**val, "media_type": media_type, "title": val.get("title") or val.get("name")})
             return rec_list
 
-    async def get_english_backdrop(self, media_id: int, media_type: str = "movie") -> Optional[str]:
-        """Fetches and caches the official English title-branded backdrop for a movie or TV show."""
-        cache_key = f"tmdb:en_bd:{media_type}:{media_id}"
+    async def get_similar(self, media_type: str, tmdb_id: str) -> List[Dict[str, Any]]:
         try:
-            cached = await redis_cache.get(cache_key)
-            if cached:
-                return cached
+            res = await self.get_request(f"/{media_type}/{tmdb_id}/similar")
+            return res.get("results", [])
         except Exception:
-            pass
+            catalog = MOCK_MOVIES if media_type == "movie" else MOCK_TV
+            rec_list = []
+            for m_id, val in catalog.items():
+                if m_id != str(tmdb_id):
+                    rec_list.append({**val, "media_type": media_type, "title": val.get("title") or val.get("name")})
+            return rec_list
 
+    async def discover_by_filters(self, media_type: str = "movie", params: Dict[str, Any] = None) -> List[Dict[str, Any]]:
+        mtype = "tv" if media_type == "tv" else "movie"
         try:
-            data = await self.get_request(
-                f"/{media_type}/{media_id}/images",
-                params={"include_image_language": "en,null"}
-            )
-            backdrops = data.get("backdrops", [])
-            en_backdrops = [
-                b["file_path"] for b in backdrops
-                if b.get("iso_639_1") == "en" and b.get("file_path")
-            ]
-            if en_backdrops:
-                en_path = en_backdrops[0]
-                try:
-                    await redis_cache.set(cache_key, en_path, expire_seconds=86400 * 14)
-                except Exception:
-                    pass
-                return en_path
-        except Exception as e:
-            logger.debug(f"Could not fetch EN backdrop for {media_type} {media_id}: {e}")
-
-        return None
+            res = await self.get_request(f"/discover/{mtype}", params or {})
+            items = res.get("results", [])
+            for item in items:
+                if isinstance(item, dict) and "media_type" not in item:
+                    item["media_type"] = mtype
+            return items
+        except Exception:
+            catalog = MOCK_TV if mtype == "tv" else MOCK_MOVIES
+            return [{**val, "media_type": mtype, "title": val.get("title") or val.get("name")} for val in catalog.values()]
 
     async def get_media_branding(self, media_id: int, media_type: str = "movie") -> Dict[str, Any]:
         """

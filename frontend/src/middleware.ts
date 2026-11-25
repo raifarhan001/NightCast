@@ -1,8 +1,28 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
-function isTokenValid(rawToken: string | undefined | null): boolean {
-  if (!rawToken || rawToken === 'null' || rawToken === 'undefined') return false;
+const SAFE_YT_ID = /^[A-Za-z0-9_-]{6,20}$/;
+
+function decodeBase64Url(input: string): Uint8Array<ArrayBuffer> {
+  const base64 = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+  const binary = atob(padded);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function toArrayBuffer(view: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(new ArrayBuffer(view.byteLength));
+  copy.set(view);
+  return copy.buffer;
+}
+
+async function verifyJwtAndExtractPayload(rawToken: string | undefined | null): Promise<Record<string, any> | null> {
+  if (!rawToken || rawToken === 'null' || rawToken === 'undefined') return null;
   let token = rawToken.trim();
   if (token.startsWith('Bearer ')) {
     token = token.slice(7).trim();
@@ -10,50 +30,63 @@ function isTokenValid(rawToken: string | undefined | null): boolean {
     token = token.slice(9).trim();
   }
   const parts = token.split('.');
-  if (parts.length !== 3) return false;
+  if (parts.length !== 3) return null;
 
   try {
-    const base64Url = parts[1];
-    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-    const padded = base64.padEnd(base64.length + (4 - (base64.length % 4)) % 4, '=');
-    const jsonStr = atob(padded);
-    const payload = JSON.parse(jsonStr);
+    const payloadBytes = decodeBase64Url(parts[1]);
+    const payload = JSON.parse(new TextDecoder().decode(payloadBytes));
+    if (!payload || typeof payload !== 'object' || !payload.sub) return null;
 
-    if (!payload || typeof payload !== 'object') return false;
+    // Require numeric expiration claim
+    if (typeof payload.exp !== 'number') return null;
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    if (nowSeconds >= payload.exp) return null;
 
-    // Check expiration
-    if (typeof payload.exp === 'number') {
-      const nowSeconds = Math.floor(Date.now() / 1000);
-      if (nowSeconds >= payload.exp) {
-        return false;
-      }
+    // Verify HS256 cryptographic signature when JWT_SECRET is configured in Edge runtime
+    const secret = process.env.JWT_SECRET;
+    if (secret) {
+      const encoder = new TextEncoder();
+      const key = await crypto.subtle.importKey(
+        'raw',
+        toArrayBuffer(encoder.encode(secret)),
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['verify']
+      );
+      const signatureBytes = decodeBase64Url(parts[2]);
+      const dataBytes = encoder.encode(`${parts[0]}.${parts[1]}`);
+      const verified = await crypto.subtle.verify(
+        'HMAC',
+        key,
+        signatureBytes.buffer,
+        toArrayBuffer(dataBytes)
+      );
+      if (!verified) return null;
     }
 
-    return Boolean(payload.sub);
+    return payload;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export function middleware(request: NextRequest) {
+export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
-  // Retrieve token from cookies (checked by setStoredToken or FastAPI session cookie)
-  const rawToken = request.cookies.get('nightcast_token')?.value ||
-                   request.cookies.get('access_token')?.value;
+  const rawToken =
+    request.cookies.get('access_token')?.value ||
+    request.cookies.get('nightcast_token')?.value;
 
-  const isAuthenticated = isTokenValid(rawToken);
+  const payload = await verifyJwtAndExtractPayload(rawToken);
+  const isAuthenticated = Boolean(payload);
 
   const isAuthRoute = pathname === '/login' || pathname === '/signup' || pathname === '/register';
   const isProtectedRoute = pathname.startsWith('/profile') || pathname.startsWith('/admin');
 
-  // 1. If validly authenticated user tries to visit login/signup/register, redirect to home
   if (isAuthenticated && isAuthRoute) {
-    const redirectUrl = new URL('/', request.url);
-    return NextResponse.redirect(redirectUrl);
+    return NextResponse.redirect(new URL('/', request.url));
   }
 
-  // 2. If unauthenticated user tries to visit protected routes (/profile or /admin), redirect to /login
   if (!isAuthenticated && isProtectedRoute) {
     const returnUrl = encodeURIComponent(`${pathname}${search}`);
     const loginUrl = new URL(`/login?redirect=${returnUrl}`, request.url);
@@ -65,7 +98,6 @@ export function middleware(request: NextRequest) {
     return response;
   }
 
-  // 3. If unauthenticated and on auth route with a stale/expired cookie, clean up the stale cookie
   if (!isAuthenticated && isAuthRoute && rawToken) {
     const response = NextResponse.next();
     response.cookies.delete('nightcast_token');
@@ -87,3 +119,5 @@ export const config = {
     '/register',
   ],
 };
+
+export { SAFE_YT_ID };

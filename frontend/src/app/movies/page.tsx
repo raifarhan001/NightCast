@@ -15,8 +15,12 @@ const selectMovieMedia = (data: MediaItem[]) =>
 function MoviesPageContent() {
   const hasScrolledRef = React.useRef(false);
 
-  // 1. Trending Movies
-  const { data: trendingMovies = [], isLoading: trendingLoading } = useQuery<MediaItem[]>({
+  const {
+    data: trendingMovies = [],
+    isLoading: trendingLoading,
+    isError: trendingError,
+    refetch: refetchTrending,
+  } = useQuery<MediaItem[]>({
     queryKey: ["movies-page-trending"],
     queryFn: () => apiFetch("/api/tmdb/trending?media_type=movie&time_window=week"),
     select: selectMovieMedia,
@@ -107,6 +111,24 @@ function MoviesPageContent() {
         <HeroSkeleton />
         <MovieRowSkeleton />
         <MovieRowSkeleton />
+      </div>
+    );
+  }
+
+  if (trendingError && heroItems.length === 0) {
+    return (
+      <div className="w-full min-h-screen bg-[#0B131B] flex flex-col items-center justify-center px-6 text-center space-y-4">
+        <p className="text-base font-bold text-[#F0F0F0]">Unable to load Movies catalog</p>
+        <p className="text-xs text-[#8FA8AD] max-w-md">
+          The media server could not be reached right now. Please try again.
+        </p>
+        <button
+          type="button"
+          onClick={() => refetchTrending()}
+          className="px-5 py-2.5 rounded-full bg-[#39AEA9] hover:bg-[#4ec5bf] text-[#0B131B] text-xs font-bold cursor-pointer transition"
+        >
+          Retry
+        </button>
       </div>
     );
   }

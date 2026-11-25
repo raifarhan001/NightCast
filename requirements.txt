@@ -8,12 +8,9 @@ email-validator
 psycopg2-binary
 redis
 pyjwt
-passlib[bcrypt]
 bcrypt
 python-multipart
 httpx
-requests
 numpy
-scikit-learn
 pgvector
 python-dotenv

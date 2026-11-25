@@ -116,7 +116,7 @@ export default function EpisodeCard({
           fill
           sizes="112px"
           onError={() => setImgError(true)}
-          className="object-cover transform-gpu will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
+          className="object-cover transform-gpu transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent pointer-events-none" />
         <div className="absolute bottom-1 left-1 z-10 px-1.5 py-0.5 rounded bg-black/85 border border-white/10 text-white font-mono font-bold text-[10px] tracking-wider">
@@ -190,11 +190,11 @@ export default function EpisodeCard({
           fill
           sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 320px"
           onError={() => setImgError(true)}
-          className="object-cover transform-gpu will-change-transform transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
+          className="object-cover transform-gpu transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
         />
 
-        {/* Gradient shadow vignette */}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent pointer-events-none" />
+        {/* Gradient shadow scrims (bottom title + top badge legibility) */}
+        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-black/55 pointer-events-none" />
 
         {/* Top Badges */}
         <div className="absolute top-2.5 left-2.5 z-10">
@@ -278,7 +278,7 @@ export default function EpisodeCard({
           fill
           sizes="(max-width: 640px) 100vw, 256px"
           onError={() => setImgError(true)}
-          className="object-cover transform-gpu will-change-transform transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
+          className="object-cover transform-gpu transition-transform duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] group-hover:scale-105"
         />
 
         {/* Bottom subtle shadow vignette */}

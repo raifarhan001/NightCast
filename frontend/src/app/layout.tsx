@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Metadata, Viewport } from "next";
+import { Inter, Syne, JetBrains_Mono, Instrument_Serif } from "next/font/google";
 import "../styles/globals.css";
 import Providers from "../components/common/Providers";
 import Header from "../components/common/Header";
@@ -7,6 +8,35 @@ import Footer from "../components/common/Footer";
 import RouteProgressBar from "../components/common/RouteProgressBar";
 import RouteScrollRestoration from "../components/common/RouteScrollRestoration";
 import { GlobalErrorBoundary } from '../components/shared/ErrorBoundaries';
+
+const inter = Inter({
+  subsets: ["latin"],
+  weight: ["300", "400", "500", "600", "700", "800", "900"],
+  variable: "--font-sans",
+  display: "swap",
+});
+
+const syne = Syne({
+  subsets: ["latin"],
+  weight: ["700", "800"],
+  variable: "--font-display",
+  display: "swap",
+});
+
+const jetbrainsMono = JetBrains_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  variable: "--font-mono",
+  display: "swap",
+});
+
+const instrumentSerif = Instrument_Serif({
+  subsets: ["latin"],
+  weight: ["400"],
+  style: ["normal", "italic"],
+  variable: "--font-serif",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: {
@@ -22,10 +52,11 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#0B131B",
+  themeColor: "#07090D",
   colorScheme: "dark",
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
 };
 
 export default function RootLayout({
@@ -34,7 +65,7 @@ export default function RootLayout({
   children: React.ReactNode;
 }) {
   return (
-    <html lang="en" className="dark" suppressHydrationWarning>
+    <html lang="en" className={`dark ${inter.variable} ${syne.variable} ${jetbrainsMono.variable} ${instrumentSerif.variable}`} suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{
@@ -77,11 +108,11 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className="min-h-screen bg-[#0B131B] text-[#F0F0F0] antialiased selection:bg-[#39AEA9]/30 selection:text-[#F0F0F0] overflow-x-hidden font-sans relative">
+      <body className="min-h-screen bg-[#07090D] text-[#F4F4F5] antialiased selection:bg-[#39AEA9]/30 selection:text-white overflow-x-hidden font-sans relative">
         {/* Skip to Main Content Link for Keyboard / Screen Reader Accessibility */}
         <a
           href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 z-[9999] px-4 py-2 bg-[#39AEA9] text-[#0B131B] font-bold text-xs rounded-full shadow-[0_0_20px_rgba(57,174,169,0.7)] outline-none focus:ring-2 focus:ring-white"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 z-[9999] px-4 py-2 bg-[#39AEA9] text-[#07090D] font-bold text-xs rounded-full shadow-[0_0_20px_rgba(57,174,169,0.7)] outline-none focus:ring-2 focus:ring-white"
         >
           Skip to main content
         </a>

@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Search, X, Sparkles } from "lucide-react";
 import MovieCard from "../../components/shared/MovieCard";
 import { apiFetch, MediaItem } from "../../lib/api";
+import { SearchErrorBoundary } from "../../components/shared/ErrorBoundaries";
 
 const GENRES = [
   { id: "", name: "All Genres" },
@@ -179,7 +180,7 @@ function SearchPageContent() {
     return apiFetch("/api/tmdb/trending?media_type=all&time_window=week");
   };
 
-  const { data: rawItems = [], isLoading: queryLoading } = useQuery<MediaItem[]>({
+  const { data: rawItems = [], isLoading: queryLoading, isError: queryError, refetch: refetchSearch } = useQuery<MediaItem[]>({
     queryKey: ["search-catalog", debouncedSearchTerm, selectedType, studioParam, providerParam, networkParam, companyParam, genreParam, selectedGenre, langParam, aiParam],
     queryFn: fetchCatalogItems,
   });
@@ -210,9 +211,24 @@ function SearchPageContent() {
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    const params = new URLSearchParams(searchParams.toString());
     if (searchTerm.trim()) {
-      router.push(`/search?q=${encodeURIComponent(searchTerm.trim())}&type=${selectedType}${selectedGenre ? `&genre=${selectedGenre}` : ''}`);
+      params.set("q", searchTerm.trim());
+    } else {
+      params.delete("q");
     }
+    if (selectedType && selectedType !== "all") {
+      params.set("type", selectedType);
+    } else {
+      params.delete("type");
+    }
+    if (selectedGenre) {
+      params.set("genre", selectedGenre);
+    } else {
+      params.delete("genre");
+    }
+    const qs = params.toString();
+    router.push(`/search${qs ? `?${qs}` : ""}`);
   };
 
   const clearAllFilters = () => {
@@ -265,7 +281,7 @@ function SearchPageContent() {
         </div>
 
         {/* Search Bar & Filters */}
-        <div className="p-5 bg-white/[0.04] backdrop-blur-2xl backdrop-saturate-150 border border-white/[0.12] rounded-3xl space-y-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.15),0_16px_40px_rgba(0,0,0,0.6)]">
+        <div className="p-5 obsidian-glass rounded-3xl space-y-4">
           <form onSubmit={handleSearchSubmit} className="relative">
             <Search className={`absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 ${aiParam ? "text-[#39AEA9]" : "text-[#8FA8AD]"}`} />
             <input
@@ -273,7 +289,7 @@ function SearchPageContent() {
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               data-tv-initial="true"
-              placeholder={aiParam ? "✨ Describe mood or plot in Urdu / English..." : "Search movies, TV series, directors, cast..."}
+              placeholder={aiParam ? "Describe mood or plot in Urdu / English..." : "Search movies, TV series, directors, cast..."}
               aria-label="Search movies, TV series, directors, cast"
               className={`w-full h-12 pl-12 pr-28 bg-[#0B131B]/60 hover:bg-[#0B131B]/70 focus:bg-[#0B131B]/80 backdrop-blur-xl border rounded-full text-[#F0F0F0] placeholder-[#8FA8AD] focus:outline-none text-sm font-sans font-medium transition-all shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)] ${
                 aiParam ? "border-[#39AEA9]/50 shadow-[0_0_15px_rgba(57,174,169,0.2)]" : "border-white/[0.12] focus:border-white/[0.28]"
@@ -407,12 +423,12 @@ function SearchPageContent() {
           </div>
         </div>
 
-        {/* AI Mood Curated Banner */}
+        {/* Curated Mood Banner */}
         {aiMoodInfo && (
-          <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-[#39AEA9]/15 via-[#18363F]/25 to-transparent border border-[#39AEA9]/30 backdrop-blur-2xl shadow-[0_10px_30px_rgba(57,174,169,0.12)] space-y-1.5 animate-in fade-in duration-300">
+          <div className="p-4 sm:p-5 rounded-2xl obsidian-glass border-[#39AEA9]/30 space-y-1.5 animate-in fade-in duration-300">
             <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[#39AEA9]">
               <Sparkles className="w-4 h-4 text-[#39AEA9] shrink-0" />
-              <span>AI Curated Vibe: {aiMoodInfo.vibe}</span>
+              <span>Curated Vibe: {aiMoodInfo.vibe}</span>
             </div>
             {aiMoodInfo.reasoning && (
               <p className="text-xs text-[#A4C8E1]/90 leading-relaxed max-w-4xl">
@@ -426,8 +442,20 @@ function SearchPageContent() {
         {isLoading ? (
           <div className="flex flex-wrap items-start justify-center sm:justify-start gap-4 sm:gap-5" role="status" aria-busy="true">
             {Array.from({ length: 8 }).map((_, i) => (
-              <div key={i} className="w-[220px] sm:w-[250px] md:w-[270px] aspect-video rounded-2xl bg-white/[0.04] backdrop-blur-2xl animate-pulse border border-white/[0.12] shadow-[inset_0_1px_1px_rgba(255,255,255,0.15)]" />
+              <div key={i} className="w-[220px] sm:w-[250px] md:w-[270px] aspect-video rounded-2xl bg-white/[0.04] border border-white/[0.12]" />
             ))}
+          </div>
+        ) : queryError ? (
+          <div className="py-16 text-center space-y-4">
+            <p className="text-sm font-semibold text-[#F0F0F0]">Unable to fetch catalog results</p>
+            <p className="text-xs text-[#8FA8AD]">Check your connection or try refreshing the query.</p>
+            <button
+              type="button"
+              onClick={() => refetchSearch()}
+              className="px-6 py-2.5 bg-[#39AEA9] hover:bg-[#49c2bc] text-[#0B131B] text-xs font-sans font-bold rounded-full mx-auto transition-all cursor-pointer shadow-md active:scale-95"
+            >
+              Retry Search
+            </button>
           </div>
         ) : filteredItems.length > 0 ? (
           <div className="flex flex-wrap items-start justify-center sm:justify-start gap-4 sm:gap-5">
@@ -453,12 +481,14 @@ function SearchPageContent() {
 
 export default function SearchPage() {
   return (
-    <Suspense fallback={
-      <div className="min-h-screen bg-[#0B131B] pt-24 px-6 max-w-7xl mx-auto">
-        <div className="h-12 w-64 bg-white/[0.04] border border-white/[0.12] rounded-xl animate-pulse" />
-      </div>
-    }>
-      <SearchPageContent />
-    </Suspense>
+    <SearchErrorBoundary>
+      <Suspense fallback={
+        <div className="min-h-screen bg-[#0B131B] pt-24 px-6 max-w-7xl mx-auto">
+          <div className="h-12 w-64 bg-white/[0.04] border border-white/[0.12] rounded-xl" />
+        </div>
+      }>
+        <SearchPageContent />
+      </Suspense>
+    </SearchErrorBoundary>
   );
 }

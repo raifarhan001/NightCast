@@ -2,7 +2,6 @@
 
 import React, { useEffect, useState, useRef, useCallback, Suspense } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useIsMutating } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 
 /**
@@ -23,7 +22,6 @@ export function stopRouteLoading() {
 function RouteProgressBarContent() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const isMutating = useIsMutating();
 
   const [mounted, setMounted] = useState(false);
   const [isVisible, setIsVisible] = useState(false);
@@ -34,7 +32,6 @@ function RouteProgressBarContent() {
   const isFirstRender = useRef(true);
   const prevPathRef = useRef(pathname);
   const prevSearchRef = useRef(searchParams?.toString());
-  const wasMutatingRef = useRef(false);
 
   const clearAllTimers = useCallback(() => {
     timerIdsRef.current.forEach((id) => clearTimeout(id));
@@ -188,38 +185,27 @@ function RouteProgressBarContent() {
     };
   }, [startLoading, completeLoading]);
 
-  // React Query mutating listener
-  useEffect(() => {
-    if (isMutating > 0 && !wasMutatingRef.current) {
-      startLoading();
-    } else if (isMutating === 0 && wasMutatingRef.current) {
-      completeLoading();
-    }
-    wasMutatingRef.current = isMutating > 0;
-  }, [isMutating, startLoading, completeLoading]);
-
   if (!mounted) return null;
 
   return (
     <>
-      {/* Cinema Glowing Top Progress Bar */}
+      {/* Cinema Glowing Top Progress Bar (GPU compositor scaleX) */}
       <div
         className="fixed top-0 left-0 right-0 z-[99999] h-[3px] bg-transparent pointer-events-none transition-opacity duration-300"
         style={{ opacity: isVisible ? 1 : 0 }}
       >
         <div
-          className="h-full bg-gradient-to-r from-[#39AEA9] via-[#A4C8E1] to-[#F0F0F0] shadow-[0_0_14px_rgba(164,200,225,0.9),0_0_8px_rgba(57,174,169,0.8)] relative transform-gpu will-change-[width,opacity]"
+          className="h-full w-full origin-left bg-gradient-to-r from-[#39AEA9] via-[#A4C8E1] to-[#F0F0F0] shadow-[0_0_14px_rgba(164,200,225,0.9),0_0_8px_rgba(57,174,169,0.8)] relative transform-gpu"
           style={{
-            width: `${progress}%`,
+            transform: `scaleX(${Math.max(0, Math.min(1, progress / 100))})`,
             transition:
               progress === 100
-                ? "width 180ms ease-out"
+                ? "transform 180ms ease-out"
                 : progress === 0
                 ? "none"
-                : "width 300ms cubic-bezier(0.16, 1, 0.3, 1)",
+                : "transform 300ms cubic-bezier(0.16, 1, 0.3, 1)",
           }}
         >
-          {/* Glowing head spark / lead particle */}
           <div className="absolute top-0 right-0 bottom-0 w-24 bg-gradient-to-r from-transparent via-[#F0F0F0] to-white shadow-[0_0_12px_#ffffff] opacity-90" />
         </div>
       </div>

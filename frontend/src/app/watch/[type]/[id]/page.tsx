@@ -6,7 +6,7 @@ import { useParams, useSearchParams, useRouter } from 'next/navigation';
 import Image from 'next/image';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
-import { apiFetch, getStoredToken } from '../../../../lib/api';
+import { apiFetch, createWatchParty, getStoredToken } from '../../../../lib/api';
 import { saveWatchProgress, getSavedTimestamp, getCleanMediaId, getContinueWatchingList, getStorageKey, LocalProgressItem } from '../../../../lib/progress';
 import { ImageService } from '../../../../lib/ImageService';
 import {
@@ -25,11 +25,17 @@ import {
   Keyboard,
   ArrowLeft,
   Download,
+  Users,
 } from 'lucide-react';
 import { soundFx } from '../../../../lib/soundEffects';
 import AmbientGlow from '../../../../components/shared/AmbientGlow';
 import { useAmbientStore } from '../../../../store/ambientStore';
 import { useUserStore } from '../../../../store/userStore';
+const WatchPartyPanel = dynamic(
+  () => import('../../../../components/party/WatchPartyPanel'),
+  { ssr: false }
+);
+import { getPartyClientId, PartyLocalCue, PartyRemoteSyncPayload } from '../../../../components/party/WatchPartyPanel';
 const NightCastPlayer = dynamic(
   () => import('../../../../components/player/NightCastPlayer'),
   { ssr: false, loading: () => <PlayerSkeleton /> }
@@ -37,6 +43,19 @@ const NightCastPlayer = dynamic(
 import MovieRow from '../../../../components/shared/MovieRow';
 import EpisodeCard from '../../../../components/shared/EpisodeCard';
 import { PlayerSkeleton } from '../../../../components/shared/Skeletons';
+import { PlayerErrorBoundary } from '../../../../components/shared/ErrorBoundaries';
+
+const ALLOWED_PLAYER_ORIGINS = new Set([
+  'https://vidbolt.st',
+  'https://www.vidbolt.st',
+  'https://vidbolt.xyz',
+  'https://www.vidbolt.xyz',
+  'https://web.screenscape.fun',
+  'https://screenscape.fun',
+  'https://screenscape.me',
+  'https://vidstuck.cc',
+  'https://www.vidstuck.cc',
+]);
 
 function attachTimestampToUrl(url: string, seconds: number): string {
   if (!url) return url;
@@ -50,6 +69,10 @@ function attachTimestampToUrl(url: string, seconds: number): string {
       urlObj.searchParams.set('start', s);
       urlObj.searchParams.set('time', s);
       urlObj.searchParams.set('t', s);
+    } else {
+      ['progress', 'startAt', 'start', 'time', 't'].forEach((k) =>
+        urlObj.searchParams.delete(k)
+      );
     }
     if (url.includes('vidstuck.cc')) {
       if (!urlObj.searchParams.has('color')) {
@@ -85,11 +108,12 @@ function formatPlayerTime(seconds: number): string {
   return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
 }
 
-export default function WatchPage() {
+function WatchPageContent() {
   const params = useParams();
   const searchParams = useSearchParams();
   const router = useRouter();
-  const { activeProfile, settings } = useUserStore();
+  const activeProfile = useUserStore((s) => s.activeProfile);
+  const settings = useUserStore((s) => s.settings);
   const type = Array.isArray(params.type) ? params.type[0] : params.type;
   const rawId = Array.isArray(params.id) ? params.id[0] : params.id;
   const id = getCleanMediaId(rawId);
@@ -202,8 +226,34 @@ export default function WatchPage() {
   const triggerNextEpisodeOverlayRef = useRef<any>(null);
   const getEstimatedDurationRef = useRef<any>(null);
 
-  // Luxury Cinema Experience States
+  // Luxury Cinema & Watch Party States
   const [isTheaterMode, setIsTheaterMode] = useState(false);
+  const [partyCode, setPartyCode] = useState<string | null>(() => searchParams.get('party'));
+  const [isPartyOpen, setIsPartyOpen] = useState<boolean>(() => Boolean(searchParams.get('party')));
+  const [isCreatingParty, setIsCreatingParty] = useState(false);
+  const [partyPausedState, setPartyPausedState] = useState<{
+    isPaused: boolean;
+    positionSeconds: number;
+    hostName?: string;
+  } | null>(null);
+  const [hlsPartySync, setHlsPartySync] = useState<{
+    seq: number;
+    isPlaying: boolean;
+    seconds: number;
+    forceSeek?: boolean;
+  } | null>(null);
+  const [partyLocalCue, setPartyLocalCue] = useState<PartyLocalCue | null>(null);
+  const partyCodeRef = useRef<string | null>(partyCode);
+  partyCodeRef.current = partyCode;
+  const partyLocalSecTickRef = useRef<number>(0);
+
+  useEffect(() => {
+    const qp = searchParams.get('party');
+    if (qp) {
+      setPartyCode(qp);
+      setIsPartyOpen(true);
+    }
+  }, [searchParams]);
 
   // Restore client preferences and saved progress safely after mount
   useEffect(() => {
@@ -227,13 +277,13 @@ export default function WatchPage() {
       } catch {}
 
       if (!searchParams.get('season') && type === 'tv' && id) {
-        const savedList = getContinueWatchingList();
+        const savedList = getContinueWatchingList(activeProfile?.id);
         const match = savedList.find((x: LocalProgressItem) => getCleanMediaId(x.id) === id && x.season);
         if (match?.season) setCurrentSeason(match.season);
         if (match?.episode) setCurrentEpisode(match.episode);
       }
     }
-  }, [type, id, searchParams, settings?.preferred_language]);
+  }, [type, id, searchParams, settings?.preferred_language, activeProfile?.id]);
   const [isEpisodeDrawerOpen, setIsEpisodeDrawerOpen] = useState(false);
   const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
 
@@ -302,10 +352,16 @@ export default function WatchPage() {
   const activeServer = rawActiveServer;
 
   useEffect(() => {
-    const s = parseInt(searchParams.get('season') || '1', 10);
-    const ep = parseInt(searchParams.get('episode') || '1', 10);
-    setCurrentSeason(s);
-    setCurrentEpisode(ep);
+    const seasonParam = searchParams.get('season');
+    const episodeParam = searchParams.get('episode');
+    if (seasonParam) {
+      const s = parseInt(seasonParam, 10);
+      if (!isNaN(s) && s >= 1) setCurrentSeason(s);
+    }
+    if (episodeParam) {
+      const ep = parseInt(episodeParam, 10);
+      if (!isNaN(ep) && ep >= 1) setCurrentEpisode(ep);
+    }
   }, [searchParams]);
 
   useEffect(() => {
@@ -413,11 +469,12 @@ export default function WatchPage() {
 
   // If iframe onLoad hasn't fired after 2 seconds (due to adblocker or sandbox), mark as loaded so heartbeat and progress can run
   useEffect(() => {
+    if (!playerUrl || isIframeLoaded || activeServer?.type === 'hls') return;
     const fallbackTimer = setTimeout(() => {
       setIsIframeLoaded(true);
     }, 2000);
     return () => clearTimeout(fallbackTimer);
-  }, [playerUrl]);
+  }, [playerUrl, isIframeLoaded, activeServer?.type]);
 
   // ScreenScape Progress bridge communication
   useEffect(() => {
@@ -584,7 +641,9 @@ export default function WatchPage() {
     watchDurationSecondsRef.current = 0;
     hasRealPlayerEventsRef.current = false;
     setIsIframeLoaded(false);
-    router.push(`/watch/tv/${id}?season=${s}&episode=${ep}`, { scroll: false });
+    const qp = searchParams.get('party');
+    const cleanParty = qp ? `?party=${encodeURIComponent(qp)}` : '';
+    router.push(`/watch/tv/${id}?season=${s}&episode=${ep}${cleanParty.replace('?', '&')}`, { scroll: false });
   }, [id, router, meta, activeProfile?.id, currentSeason, currentEpisode, getEstimatedDuration]);
 
   const triggerNextEpisodeOverlay = useCallback(() => {
@@ -775,17 +834,10 @@ export default function WatchPage() {
     const handleMessage = (event: MessageEvent) => {
       try {
         const origin = event.origin || '';
-        // Origin / format validation to reject rogue third-party ads or untrusted scripts
-        const isKnownOrigin = (
-          origin.includes('vidbolt.st') ||
-          origin.includes('vidbolt.xyz') ||
-          origin.includes('screenscape.fun') ||
-          origin.includes('screenscape.me') ||
-          origin.includes('vidstuck.cc') ||
-          origin.includes('localhost') ||
-          origin === 'null' ||
-          origin === ''
-        );
+        const isKnownOrigin =
+          ALLOWED_PLAYER_ORIGINS.has(origin) ||
+          (typeof window !== 'undefined' && origin === window.location.origin);
+        if (!isKnownOrigin) return;
 
         let data = event.data;
         if (typeof data === 'string') {
@@ -798,12 +850,23 @@ export default function WatchPage() {
         }
         if (!data || typeof data !== 'object') return;
 
-        // Play / Pause event tracking for stall watchdog
-        if (data.event === 'play' || data.event === 'playing' || data.type === 'play') {
+        // Play / Pause event tracking for stall watchdog + Watch Party broadcast
+        if (data.event === 'play' || data.event === 'playing' || data.type === 'play' || data.data?.event === 'play') {
           isUserPausedRef.current = false;
           lastProgressAdvanceTimeRef.current = Date.now();
+          if (partyCodeRef.current) {
+            setPartyLocalCue({ id: Date.now(), event: 'play', seconds: playbackSecondsRef.current || 0 });
+          }
         } else if (data.event === 'pause' || data.type === 'pause' || data.data?.event === 'pause' || data.data?.state === 'paused') {
           isUserPausedRef.current = true;
+          if (partyCodeRef.current) {
+            setPartyLocalCue({ id: Date.now(), event: 'pause', seconds: playbackSecondsRef.current || 0 });
+          }
+        } else if (data.event === 'seeked' || data.type === 'seeked' || data.data?.event === 'seeked') {
+          const seekTarget = Number(data.currentTime ?? data.data?.currentTime ?? playbackSecondsRef.current ?? 0);
+          if (partyCodeRef.current && !isNaN(seekTarget)) {
+            setPartyLocalCue({ id: Date.now(), event: 'seek', seconds: seekTarget });
+          }
         }
 
         let curTime: number | undefined;
@@ -1094,53 +1157,58 @@ export default function WatchPage() {
     }
   }, [id, meta, type, currentSeason, currentEpisode, nextEpisodeInfo, handlePlayerProgress, getEstimatedDuration, activeProfile?.id]);
 
-  // 5. Save progress on unmount / navigation / beforeunload
+  // 5. Save progress on unmount / navigation / beforeunload via stable refs
   useEffect(() => {
     const saveOnExit = () => {
       const curTime = playbackSecondsRef.current;
-      if (curTime >= 1 && meta && id) {
-        const estDuration = getEstimatedDuration();
+      const curMeta = metaRef.current;
+      const curId = idRef.current;
+      if (curTime >= 1 && curMeta && curId) {
+        const curType = typeRef.current as 'movie' | 'tv';
+        const curSeason = currentSeasonRef.current;
+        const curEpisode = currentEpisodeRef.current;
+        const curProfile = activeProfileRef.current;
+        const curNext = nextEpisodeInfoRef.current;
+        const estDuration = getEstimatedDurationRef.current?.() || 0;
         const progressPercent = estDuration > 0 ? (curTime / estDuration) * 100 : 0;
         const isFinishing = progressPercent >= 90.0 || (estDuration > 60 && curTime >= estDuration - 25);
-        const cleanMediaId = getCleanMediaId(id);
+        const cleanMediaId = getCleanMediaId(curId);
 
-        // 1. Synchronously save to scoped LocalStorage
         saveWatchProgress({
           id: cleanMediaId,
-          media_type: type as 'movie' | 'tv',
-          title: meta.title || meta.name || 'Untitled',
-          poster_path: meta.poster_path || null,
-          backdrop_path: meta.backdrop_path || null,
-          season: type === 'tv' ? currentSeason : undefined,
-          episode: type === 'tv' ? currentEpisode : undefined,
+          media_type: curType,
+          title: curMeta.title || curMeta.name || 'Untitled',
+          poster_path: curMeta.poster_path || null,
+          backdrop_path: curMeta.backdrop_path || null,
+          season: curType === 'tv' ? curSeason : undefined,
+          episode: curType === 'tv' ? curEpisode : undefined,
           timestamp_seconds: curTime,
           duration_seconds: estDuration,
           progress_percent: progressPercent,
-          next_season: nextEpisodeInfo?.season,
-          next_episode: nextEpisodeInfo?.episode,
-        }, activeProfile?.id);
+          next_season: curNext?.season,
+          next_episode: curNext?.episode,
+        }, curProfile?.id);
 
-        // 2. Beacon to backend if activeProfile exists
-        if (activeProfile?.id) {
+        if (curProfile?.id) {
           const payload = {
-            mediaType: type,
+            mediaType: curType,
             id: cleanMediaId,
             currentTime: curTime,
             duration: estDuration,
             progress: progressPercent,
-            season: type === 'tv' ? currentSeason : undefined,
-            episode: type === 'tv' ? currentEpisode : undefined,
-            nextSeason: nextEpisodeInfo?.season,
-            nextEpisode: nextEpisodeInfo?.episode,
+            season: curType === 'tv' ? curSeason : undefined,
+            episode: curType === 'tv' ? curEpisode : undefined,
+            nextSeason: curNext?.season,
+            nextEpisode: curNext?.episode,
             event: isFinishing ? 'ended' : 'progress',
-            title: meta.title || meta.name || 'Untitled',
-            posterPath: meta.poster_path,
-            backdropPath: meta.backdrop_path,
+            title: curMeta.title || curMeta.name || 'Untitled',
+            posterPath: curMeta.poster_path,
+            backdropPath: curMeta.backdrop_path,
           };
           const token = getStoredToken();
           const headers: Record<string, string> = {
             'Content-Type': 'application/json',
-            'X-Profile-ID': activeProfile.id,
+            'X-Profile-ID': curProfile.id,
           };
           if (token) headers['Authorization'] = `Bearer ${token}`;
 
@@ -1163,7 +1231,7 @@ export default function WatchPage() {
       window.removeEventListener('pagehide', saveOnExit);
       saveOnExit();
     };
-  }, [id, meta, type, currentSeason, currentEpisode, activeProfile, nextEpisodeInfo, getEstimatedDuration]);
+  }, []);
 
   const handleHlsError = useCallback(() => {
     if (activeServer) {
@@ -1188,7 +1256,7 @@ export default function WatchPage() {
     if (nextServer && !failedServerIds.includes(nextServer.id)) {
       setActiveServerId(nextServer.id);
       if (typeof window !== 'undefined') {
-        localStorage.setItem('nightcast_preferred_server_v8', nextServer.id);
+        localStorage.setItem('nightcast_preferred_server_v12', nextServer.id);
       }
       soundFx.playTap();
       setToastMessage(`Switched stream engine to ${nextServer.name}`);
@@ -1282,6 +1350,7 @@ export default function WatchPage() {
           handleNextEpisodeShortcut();
         }
       } else if (e.key === 'f' || e.key === 'F') {
+        if (activeServerRef.current?.type === 'hls') return;
         e.preventDefault();
         soundFx.playTap();
         toggleNativeFullscreen();
@@ -1326,7 +1395,7 @@ export default function WatchPage() {
       } overflow-hidden border border-white/[0.1] bg-[#0B131B] shadow-[0_25px_70px_rgba(0,0,0,0.95),0_0_50px_rgba(57,174,169,0.2)]`}
     >
 
-      {!isIframeLoaded && activeServer?.type !== 'hls' && (
+      {!isIframeLoaded && activeServer?.type !== 'hls' && !partyPausedState?.isPaused && (
         <div className="absolute inset-0 z-20 pointer-events-none">
           <PlayerSkeleton />
         </div>
@@ -1343,6 +1412,8 @@ export default function WatchPage() {
             onEnded={triggerNextEpisodeOverlay}
             poster={meta?.backdrop_path ? `https://image.tmdb.org/t/p/original${meta.backdrop_path}` : undefined}
             onError={handleHlsError}
+            onSwitchServer={cycleNextServer}
+            partySync={hlsPartySync}
           />
         ) : (
           <iframe
@@ -1353,16 +1424,56 @@ export default function WatchPage() {
               setIsIframeLoaded(true);
               lastProgressAdvanceTimeRef.current = Date.now();
             }}
-            className="absolute top-0 left-0 w-full h-full border-0 rounded-2xl sm:rounded-3xl"
+            className={`absolute top-0 left-0 w-full h-full border-0 rounded-2xl sm:rounded-3xl bg-[#07090D] ${
+              partyPausedState?.isPaused ? 'opacity-0 pointer-events-none' : ''
+            }`}
             allowFullScreen
             scrolling="no"
             title="NightCast Media Player"
-            referrerPolicy="origin"
+            referrerPolicy="no-referrer"
             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
           />
         )
       ) : (
         <PlayerSkeleton />
+      )}
+
+      {activeServer?.type !== 'hls' && partyPausedState?.isPaused && (
+        <div className="absolute inset-0 z-30 bg-[#07090D]/95 backdrop-blur-xl flex flex-col items-center justify-center p-6 text-center space-y-4">
+          <div className="w-16 h-16 rounded-full bg-amber-400/15 border border-amber-400/40 flex items-center justify-center text-amber-300 shadow-[0_0_30px_rgba(245,158,11,0.2)]">
+            <Users className="w-7 h-7" />
+          </div>
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-mono uppercase tracking-[0.2em] text-amber-300">
+              Watch Party Paused
+            </div>
+            <h3 className="font-serif text-2xl sm:text-3xl text-white">
+              Synced Pause at {formatPlayerTime(partyPausedState.positionSeconds)}
+            </h3>
+            <p className="text-xs text-neutral-400 max-w-sm mx-auto">
+              Paused by {partyPausedState.hostName || 'Host'}. Playback stays at{' '}
+              <span className="font-mono text-white">{formatPlayerTime(partyPausedState.positionSeconds)}</span>{' '}
+              until the party resumes.
+            </p>
+          </div>
+          {partyCode && (
+            <button
+              type="button"
+              onClick={() => {
+                setPartyLocalCue({
+                  id: Date.now(),
+                  event: 'play',
+                  seconds: partyPausedState.positionSeconds,
+                });
+                setPartyPausedState(null);
+              }}
+              className="px-5 min-h-[44px] py-2.5 rounded-full bg-amber-400 hover:bg-amber-300 text-[#07090D] font-bold text-xs inline-flex items-center gap-2 cursor-pointer transition active:scale-95"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>Resume for Everyone</span>
+            </button>
+          )}
+        </div>
       )}
 
       {/* Sleek Noir Stall Recovery Overlay */}
@@ -1407,7 +1518,7 @@ export default function WatchPage() {
 
       {/* Up Next in 10s Countdown Overlay */}
       {type === 'tv' && nextEpisodeInfo && showNextOverlay && (
-        <div className="absolute bottom-12 right-3 sm:bottom-16 sm:right-6 z-40 max-w-sm w-[calc(100%-1.5rem)] sm:w-88 bg-[#0B131B]/80 backdrop-blur-3xl backdrop-saturate-150 border border-[#39AEA9]/50 rounded-2xl p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.18),0_20px_50px_rgba(0,0,0,0.95),0_0_35px_rgba(57,174,169,0.25)] animate-in fade-in slide-in-from-bottom-3 duration-300">
+        <div className="absolute bottom-12 right-3 sm:bottom-16 sm:right-6 z-40 max-w-sm w-[calc(100%-1.5rem)] sm:w-[352px] bg-[#0B131B]/80 backdrop-blur-3xl backdrop-saturate-150 border border-[#39AEA9]/50 rounded-2xl p-4 shadow-[inset_0_1px_1px_rgba(255,255,255,0.18),0_20px_50px_rgba(0,0,0,0.95),0_0_35px_rgba(57,174,169,0.25)] animate-in fade-in slide-in-from-bottom-3 duration-300">
           <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-white/[0.08]">
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-[#39AEA9] animate-ping" />
@@ -1479,101 +1590,7 @@ export default function WatchPage() {
     <div className="min-h-screen max-w-7xl mx-auto pt-20 pb-28 px-4 sm:px-6 md:px-12 relative bg-[#0B131B] text-[#F0F0F0]">
       <AmbientGlow />
 
-      {/* 1. Fullscreen Theater Mode Overlay via React Portal directly into body */}
-      {mounted && isTheaterMode && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[99999] w-screen h-screen bg-[#0B131B]/98 backdrop-blur-md flex flex-col justify-between items-center p-3 sm:p-5 animate-in fade-in duration-200">
-          {/* Top HUD Bar */}
-          <div className="w-full max-w-7xl flex items-center justify-between pb-2 px-2 sm:px-4 text-white z-20">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="w-2.5 h-2.5 rounded-full bg-[#39AEA9] animate-pulse shrink-0" />
-              <h2 className="text-sm sm:text-base font-bold font-display text-white truncate max-w-xs sm:max-w-md md:max-w-lg">
-                {movieTitle}
-                {type === 'tv' && (
-                  <span className="text-[#39AEA9] font-sans text-xs ml-2 font-semibold px-2 py-0.5 rounded bg-white/[0.08] border border-white/[0.1]">
-                    S{currentSeason} E{currentEpisode}
-                  </span>
-                )}
-              </h2>
-              <span className="hidden md:inline-flex px-2 py-0.5 rounded-full text-[10px] font-sans font-semibold bg-white/[0.08] text-[#8FA8AD] border border-white/[0.1]">
-                {rawActiveServer?.name || "Server 1"}
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {type === 'tv' && (
-                <button
-                  onClick={() => {
-                    soundFx.playTap();
-                    setIsEpisodeDrawerOpen(true);
-                  }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-[#39AEA9] text-xs font-sans font-medium border border-white/[0.1] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
-                  title="Episodes [E]"
-                  aria-label="Episodes [E]"
-                >
-                  <List className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Episodes [E]</span>
-                </button>
-              )}
-              <button
-                onClick={cycleNextServer}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-[#8FA8AD] hover:text-white text-xs font-sans font-medium border border-white/[0.1] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
-                title="Cycle Server [S]"
-                aria-label="Cycle Server [S]"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Server [S]</span>
-              </button>
-              <button
-                onClick={toggleNativeFullscreen}
-                className="p-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-[#8FA8AD] hover:text-white transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
-                title="Toggle Fullscreen [F]"
-                aria-label="Toggle Fullscreen [F]"
-              >
-                <Maximize2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => {
-                  soundFx.playTap();
-                  setIsShortcutsOpen(true);
-                }}
-                className="p-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-[#8FA8AD] hover:text-white transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
-                title="Shortcuts [?]"
-                aria-label="Keyboard Shortcuts [?]"
-              >
-                <Keyboard className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => {
-                  soundFx.playChime();
-                  setIsTheaterMode(false);
-                }}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#A4C8E1] to-[#39AEA9] text-[#0B131B] font-bold text-xs shadow-lg hover:opacity-95 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
-                title="Exit Theater Mode [Esc or T]"
-                aria-label="Exit Theater Mode [Esc or T]"
-              >
-                <Minimize2 className="w-3.5 h-3.5" />
-                <span>Exit Theater [Esc]</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Main Cinema Screen Box */}
-          <div className="w-full max-w-7xl max-h-[86vh] flex-1 flex items-center justify-center relative my-auto">
-            <div className="relative w-full h-full flex items-center justify-center">
-              {/* Ambilight Aurora Halo Behind Player */}
-              <div className="absolute -inset-4 sm:-inset-8 bg-gradient-to-r from-[#39AEA9]/25 via-[#5B8FB9]/20 to-[#39AEA9]/25 rounded-[40px] blur-3xl -z-10 opacity-70 pointer-events-none" />
-              {renderPlayerScreen(true)}
-            </div>
-          </div>
-
-          <div className="text-[11px] text-[#8FA8AD] font-sans pb-1 text-center">
-            Press <kbd className="px-1.5 py-0.5 rounded bg-white/[0.1] text-[#39AEA9] font-mono">T</kbd> or <kbd className="px-1.5 py-0.5 rounded bg-white/[0.1] text-[#39AEA9] font-mono">Esc</kbd> to exit • <kbd className="px-1.5 py-0.5 rounded bg-white/[0.1] text-[#39AEA9] font-mono">F</kbd> for fullscreen • <kbd className="px-1.5 py-0.5 rounded bg-white/[0.1] text-[#39AEA9] font-mono">N</kbd> next episode
-          </div>
-        </div>,
-        document.body
-      )}
-
-      {/* 2. Normal View Player Container */}
+      {/* Player & Unified Theater Overlay Container (Single stable mount so stream never reloads) */}
       <div className="space-y-6">
         {/* Back to Browse Navigation Button */}
         <div className="flex items-center justify-between pb-1">
@@ -1594,23 +1611,183 @@ export default function WatchPage() {
           </button>
         </div>
 
-        <div className="relative w-full">
-          {/* Ambilight Aurora Halo Behind Player */}
-          <div className="absolute -inset-4 sm:-inset-8 bg-gradient-to-r from-[#39AEA9]/20 via-[#5B8FB9]/15 to-[#39AEA9]/20 rounded-[40px] blur-3xl -z-10 opacity-70 pointer-events-none transition-opacity duration-1000" />
+            <div className={isTheaterMode ? 'relative w-full aspect-video' : partyCode && isPartyOpen ? 'grid grid-cols-1 lg:grid-cols-12 gap-5 items-start' : 'relative w-full'}>
+              <div className={isTheaterMode ? 'w-full h-full' : partyCode && isPartyOpen ? 'lg:col-span-8 sticky top-14 z-30 lg:static w-full' : 'relative w-full'}>
+                {isTheaterMode && (
+                  <div className="w-full aspect-video rounded-2xl sm:rounded-3xl border border-white/[0.08] bg-[#0B131B] pointer-events-none" />
+                )}
 
-          {/* Screen Box */}
-          {isTheaterMode ? (
-            <div className="relative w-full aspect-video rounded-2xl sm:rounded-3xl overflow-hidden border border-white/[0.08] bg-[#0B131B] flex flex-col items-center justify-center gap-3 text-[#8FA8AD]">
-              <p className="text-sm font-sans font-medium text-white">Playing in Cinema Theater Mode</p>
-              <button
-                onClick={() => setIsTheaterMode(false)}
-                className="px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-[#39AEA9] text-xs font-semibold transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
-              >
-                Return to Normal View
-              </button>
+                <div
+                  className={
+                    isTheaterMode
+                      ? 'fixed inset-0 z-[99999] w-screen h-screen bg-[#0B131B]/98 backdrop-blur-md flex flex-col justify-between items-center p-3 sm:p-5'
+                      : 'relative w-full'
+                  }
+                >
+            {isTheaterMode && (
+              <div className="w-full max-w-7xl flex items-center justify-between pb-2 px-2 sm:px-4 text-white z-20">
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#39AEA9] animate-pulse shrink-0" />
+                  <h2 className="text-sm sm:text-base font-bold font-display text-white truncate max-w-xs sm:max-w-md md:max-w-lg">
+                    {movieTitle}
+                    {type === 'tv' && (
+                      <span className="text-[#39AEA9] font-sans text-xs ml-2 font-semibold px-2 py-0.5 rounded bg-white/[0.08] border border-white/[0.1]">
+                        S{currentSeason} E{currentEpisode}
+                      </span>
+                    )}
+                  </h2>
+                  <span className="hidden md:inline-flex px-2 py-0.5 rounded-full text-[10px] font-sans font-semibold bg-white/[0.08] text-[#8FA8AD] border border-white/[0.1]">
+                    {rawActiveServer?.name || 'Server 1'}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {type === 'tv' && (
+                    <button
+                      onClick={() => {
+                        soundFx.playTap();
+                        setIsEpisodeDrawerOpen(true);
+                      }}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-[#39AEA9] text-xs font-sans font-medium border border-white/[0.1] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
+                      title="Episodes [E]"
+                      aria-label="Episodes [E]"
+                    >
+                      <List className="w-3.5 h-3.5" />
+                      <span className="hidden sm:inline">Episodes [E]</span>
+                    </button>
+                  )}
+                  <button
+                    onClick={cycleNextServer}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-[#8FA8AD] hover:text-white text-xs font-sans font-medium border border-white/[0.1] transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
+                    title="Cycle Server [S]"
+                    aria-label="Cycle Server [S]"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Server [S]</span>
+                  </button>
+                  <button
+                    onClick={toggleNativeFullscreen}
+                    className="p-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-[#8FA8AD] hover:text-white transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
+                    title="Toggle Fullscreen [F]"
+                    aria-label="Toggle Fullscreen [F]"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => {
+                      soundFx.playTap();
+                      setIsShortcutsOpen(true);
+                    }}
+                    className="p-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-[#8FA8AD] hover:text-white transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
+                    title="Shortcuts [?]"
+                    aria-label="Keyboard Shortcuts [?]"
+                  >
+                    <Keyboard className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    onClick={() => {
+                      soundFx.playChime();
+                      setIsTheaterMode(false);
+                    }}
+                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-[#A4C8E1] to-[#39AEA9] text-[#0B131B] font-bold text-xs shadow-lg hover:opacity-95 transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
+                    title="Exit Theater Mode [Esc or T]"
+                    aria-label="Exit Theater Mode [Esc or T]"
+                  >
+                    <Minimize2 className="w-3.5 h-3.5" />
+                    <span>Exit Theater [Esc]</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className={isTheaterMode ? 'w-full max-w-7xl max-h-[86vh] flex-1 flex items-center justify-center relative my-auto' : 'relative w-full'}>
+              {/* Ambilight Aurora Halo Behind Player */}
+              <div className="absolute -inset-4 sm:-inset-8 bg-gradient-to-r from-[#39AEA9]/20 via-[#5B8FB9]/15 to-[#39AEA9]/20 rounded-[40px] blur-3xl -z-10 opacity-70 pointer-events-none transition-opacity duration-1000" />
+              {renderPlayerScreen(isTheaterMode)}
             </div>
-          ) : (
-            renderPlayerScreen(false)
+
+            {isTheaterMode && (
+              <div className="text-[11px] text-[#8FA8AD] font-sans pb-1 text-center">
+                Press <kbd className="px-1.5 py-0.5 rounded bg-white/[0.1] text-[#39AEA9] font-mono">T</kbd> or <kbd className="px-1.5 py-0.5 rounded bg-white/[0.1] text-[#39AEA9] font-mono">Esc</kbd> to exit • <kbd className="px-1.5 py-0.5 rounded bg-white/[0.1] text-[#39AEA9] font-mono">F</kbd> for fullscreen • <kbd className="px-1.5 py-0.5 rounded bg-white/[0.1] text-[#39AEA9] font-mono">N</kbd> next episode
+              </div>
+            )}
+          </div>
+          </div>
+
+          {!isTheaterMode && partyCode && isPartyOpen && (
+            <div className="lg:col-span-4 w-full">
+              <WatchPartyPanel
+                roomCode={partyCode}
+                viewerName={
+                  activeProfile?.name ||
+                  (typeof window !== 'undefined' ? sessionStorage.getItem('nightcast_party_viewer_name') || '' : '') ||
+                  'Viewer'
+                }
+                getCurrentMediaSeconds={() => playbackSecondsRef.current || 0}
+                currentSeason={currentSeason}
+                currentEpisode={currentEpisode}
+                isTv={type === 'tv'}
+                localCue={partyLocalCue}
+                onRemoteSyncState={(syncState: PartyRemoteSyncPayload) => {
+                  const targetSec = Math.max(0, syncState.seconds || 0);
+                  playbackSecondsRef.current = targetSec;
+                  initialResumeTimeRef.current = targetSec;
+
+                  if (activeServerRef.current?.type === 'hls') {
+                    setPartyPausedState(null);
+                    isUserPausedRef.current = !syncState.isPlaying;
+                    setHlsPartySync((prev) => ({
+                      seq: (prev?.seq || 0) + 1,
+                      isPlaying: syncState.isPlaying,
+                      seconds: targetSec,
+                      forceSeek: Boolean(syncState.forceSeek),
+                    }));
+                    return;
+                  }
+
+                  if (!syncState.isPlaying) {
+                    isUserPausedRef.current = true;
+                    setPartyPausedState({
+                      isPaused: true,
+                      positionSeconds: targetSec,
+                      hostName: syncState.hostName,
+                    });
+                    return;
+                  }
+
+                  const wasPaused = partyPausedState?.isPaused;
+                  isUserPausedRef.current = false;
+                  setPartyPausedState(null);
+
+                  const now = Date.now();
+                  if (wasPaused || syncState.forceSeek || now - partyLocalSecTickRef.current > 2500) {
+                    partyLocalSecTickRef.current = now;
+                    const baseRaw = activeServerRef.current?.url || playerUrl;
+                    if (baseRaw) {
+                      const syncedUrl = attachTimestampToUrl(baseRaw, targetSec);
+                      setPlayerUrl(syncedUrl);
+                      setIsIframeLoaded(false);
+                      setPlayerReloadKey((prev) => prev + 1);
+                    }
+                  }
+                }}
+                onRemoteEpisodeChange={(s, e) => {
+                  if (s !== currentSeason) setCurrentSeason(s);
+                  if (e !== currentEpisode) setCurrentEpisode(e);
+                }}
+                onClose={() => setIsPartyOpen(false)}
+                onLeaveRoom={() => {
+                  setPartyCode(null);
+                  setIsPartyOpen(false);
+                  setPartyPausedState(null);
+                  const nextUrl =
+                    type === 'tv'
+                      ? `/watch/tv/${id}?season=${currentSeason}&episode=${currentEpisode}`
+                      : `/watch/${type}/${id}`;
+                  router.replace(nextUrl, { scroll: false });
+                }}
+              />
+            </div>
           )}
         </div>
 
@@ -1639,7 +1816,7 @@ export default function WatchPage() {
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 text-xs font-sans font-medium text-[#8FA8AD] mb-1">
                 <span className="w-2 h-2 bg-gradient-to-r from-[#A4C8E1] to-[#39AEA9] animate-pulse rounded-full shrink-0" />
-                <span className="font-mono text-[11px] uppercase tracking-wider text-[#39AEA9]">Stream Engine</span>
+                <span className="font-mono text-[11px] tracking-wide text-[#39AEA9]">Video Source</span>
                 {type === 'tv' && (
                   <span className="px-2 py-0.5 rounded-md bg-[#39AEA9]/15 border border-[#39AEA9]/30 text-[#39AEA9] text-[11px] font-bold">
                     S{currentSeason} • E{currentEpisode}
@@ -1666,6 +1843,54 @@ export default function WatchPage() {
                 <Download className="w-3.5 h-3.5 text-[#39AEA9]" />
                 <span className="hidden sm:inline font-semibold">Downloads</span>
               </a>
+
+              {/* Watch Party Button */}
+              <button
+                type="button"
+                disabled={isCreatingParty}
+                onClick={async () => {
+                  soundFx.playChime();
+                  if (partyCode) {
+                    setIsPartyOpen((prev) => !prev);
+                    return;
+                  }
+                  setIsCreatingParty(true);
+                  try {
+                    const room = await createWatchParty({
+                      media_id: id,
+                      media_type: type === 'tv' ? 'tv' : type === 'anime' ? 'anime' : 'movie',
+                      title: movieTitle || 'Nightcast Screening',
+                      poster_path: meta?.poster_path || null,
+                      backdrop_path: meta?.backdrop_path || null,
+                      season: type === 'tv' ? currentSeason : 1,
+                      episode: type === 'tv' ? currentEpisode : 1,
+                      host_name: activeProfile?.name || 'Host',
+                      client_id: getPartyClientId(),
+                      initial_seconds: playbackSecondsRef.current || 0,
+                    });
+                    setPartyCode(room.code);
+                    setIsPartyOpen(true);
+                    const nextQs = new URLSearchParams(searchParams.toString());
+                    nextQs.set('party', room.code);
+                    router.replace(`/watch/${type}/${id}?${nextQs.toString()}`, { scroll: false });
+                  } catch {
+                    setToastMessage('Could not create Watch Party room.');
+                  } finally {
+                    setIsCreatingParty(false);
+                  }
+                }}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-sans font-semibold transition-all active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 ${
+                  partyCode && isPartyOpen
+                    ? 'bg-amber-400 text-[#07090D] border-amber-400 font-bold shadow-[0_0_16px_rgba(245,158,11,0.4)]'
+                    : 'bg-white/[0.08] hover:bg-amber-400/15 text-amber-300 border-amber-400/30 hover:border-amber-400/55'
+                }`}
+                title="Host or Toggle Synchronized Watch Party"
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">
+                  {isCreatingParty ? 'Starting...' : partyCode ? `Party (${partyCode})` : 'Watch Party'}
+                </span>
+              </button>
 
               {/* Theater Mode Button */}
               <button
@@ -1701,25 +1926,26 @@ export default function WatchPage() {
                 </button>
               )}
 
-              {/* Keyboard Shortcuts Button */}
+              {/* Keyboard Shortcuts Button (Desktop Only) */}
               <button
                 onClick={() => {
                   soundFx.playTap();
                   setIsShortcutsOpen(true);
                 }}
-                className="p-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-[#8FA8AD] hover:text-white font-sans text-xs border border-white/[0.1] transition-all active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
+                className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-[#9DB4B9] hover:text-white font-sans text-xs border border-white/[0.1] transition-all active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
                 title="Keyboard Shortcuts [?]"
                 aria-label="Keyboard Shortcuts [?]"
               >
                 <Keyboard className="w-3.5 h-3.5 text-[#39AEA9]" />
+                <span className="font-medium">Shortcuts</span>
               </button>
             </div>
           </div>
 
           {/* Bottom Row: Server Selector Pills */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-0.5">
-            <div className="flex items-center gap-2 text-xs font-sans font-medium text-[#8FA8AD] shrink-0">
-              <span className="text-[11px] font-mono uppercase tracking-wider text-[#8FA8AD]">Servers:</span>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-start gap-3 pt-0.5">
+            <div className="flex items-center gap-2 text-xs font-sans font-medium text-[#9DB4B9] shrink-0">
+              <span className="text-[11px] font-mono tracking-wide text-[#9DB4B9]">Video Sources:</span>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 p-1.5 bg-[#0B131B]/80 backdrop-blur-xl border border-white/[0.1] rounded-xl shadow-[inset_0_1px_1px_rgba(255,255,255,0.06)] w-full sm:w-auto">
               {servers.map((srv) => {
@@ -2146,5 +2372,13 @@ export default function WatchPage() {
         )}
       </div>
     </div>
+  );
+}
+
+export default function WatchPage() {
+  return (
+    <PlayerErrorBoundary>
+      <WatchPageContent />
+    </PlayerErrorBoundary>
   );
 }

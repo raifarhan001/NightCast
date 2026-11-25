@@ -1,44 +1,69 @@
 import { apiFetch } from './api';
-import { getCleanMediaId, getStorageKey, isDismissedFromContinueWatching, getDismissedMediaIds, LocalProgressItem } from './progress';
+import {
+  getCleanMediaId,
+  getDismissedMediaIds,
+  getStorageKey,
+  getWatchlistStorageKey,
+  isDismissedFromContinueWatching,
+  LocalProgressItem,
+  LocalWatchlistItem,
+  readWatchlistMap,
+  writeWatchlistMap,
+} from './progress';
 
-const STORAGE_WL_KEY = 'nightcast_watchlist';
+const inflightSyncs = new Map<string, Promise<void>>();
 
 export async function syncUserDataWithCloud(profileId?: string): Promise<void> {
   if (typeof window === 'undefined') return;
+  const scopeKey = profileId || 'default';
+  const existingPromise = inflightSyncs.get(scopeKey);
+  if (existingPromise) {
+    return existingPromise;
+  }
 
+  const syncPromise = _runSyncUserDataWithCloud(profileId).finally(() => {
+    inflightSyncs.delete(scopeKey);
+  });
+  inflightSyncs.set(scopeKey, syncPromise);
+  return syncPromise;
+}
+
+async function _runSyncUserDataWithCloud(profileId?: string): Promise<void> {
   try {
     const storageKey = getStorageKey(profileId);
 
     // 1. Gather local continue watching from scoped storage
-    let localCw: any[] = [];
     const rawCw = localStorage.getItem(storageKey);
     let cwMap: Record<string, LocalProgressItem> = {};
-
     if (rawCw) {
       try {
-        cwMap = JSON.parse(rawCw);
+        const parsed = JSON.parse(rawCw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          cwMap = parsed;
+        }
       } catch {}
     }
 
-    // If logging into a profile, also check if guest has items to merge
+    // Merge guest CW items when signing into a profile
     if (profileId) {
       try {
         const guestRaw = localStorage.getItem('nightcast_cw_guest');
         if (guestRaw) {
           const guestMap = JSON.parse(guestRaw);
-          for (const [k, v] of Object.entries<LocalProgressItem>(guestMap)) {
-            const guestCleanId = getCleanMediaId(v.id || k);
-            if (!isDismissedFromContinueWatching(guestCleanId, v.updated_at) && !cwMap[k]) {
-              cwMap[k] = v;
+          if (guestMap && typeof guestMap === 'object') {
+            for (const [k, v] of Object.entries<LocalProgressItem>(guestMap)) {
+              const guestCleanId = getCleanMediaId(v?.id || k);
+              if (guestCleanId && !isDismissedFromContinueWatching(guestCleanId, v?.updated_at, profileId) && !cwMap[k]) {
+                cwMap[k] = v;
+              }
             }
           }
-          // Clear guest map now that it's adopted
           localStorage.removeItem('nightcast_cw_guest');
         }
       } catch {}
     }
 
-    localCw = Object.values(cwMap)
+    const localCw = Object.values(cwMap)
       .filter((item: any) => item && (item.id || item.media_id))
       .map((item: any) => ({
         id: String(item.id || item.media_id || ''),
@@ -63,23 +88,27 @@ export async function syncUserDataWithCloud(profileId?: string): Promise<void> {
         return (isUpNext || prog > 0 || secs > 0) && prog < 90.0;
       });
 
-    // 2. Gather local watchlist
-    let localWl: any[] = [];
-    const rawWl = localStorage.getItem(STORAGE_WL_KEY);
-    if (rawWl) {
-      try {
-        const parsed = JSON.parse(rawWl);
-        localWl = Object.values(parsed)
-          .filter((item: any) => item && (item.id || item.media_id))
-          .map((item: any) => ({
-            id: String(item.id || item.media_id || ''),
-            media_id: String(item.media_id || item.id || ''),
-            media_type: String(item.media_type || (item.season ? 'tv' : 'movie')),
-            title: String(item.title || item.name || 'Untitled'),
-            poster_path: item.poster_path ? String(item.poster_path) : null,
-          }));
-      } catch {}
+    // 2. Gather local profile-scoped watchlist (and adopt guest watchlist if logging in)
+    const wlMap: Record<string, LocalWatchlistItem> = { ...readWatchlistMap(profileId) };
+    if (profileId) {
+      const guestWl = readWatchlistMap('guest');
+      if (Object.keys(guestWl).length > 0) {
+        for (const [k, v] of Object.entries(guestWl)) {
+          if (!wlMap[k]) wlMap[k] = v;
+        }
+        localStorage.removeItem(getWatchlistStorageKey('guest'));
+      }
     }
+
+    const localWl = Object.values(wlMap)
+      .filter((item: any) => item && (item.id || item.media_id))
+      .map((item: any) => ({
+        id: String(item.id || item.media_id || ''),
+        media_id: String(item.media_id || item.id || ''),
+        media_type: String(item.media_type || 'movie'),
+        title: String(item.title || 'Untitled'),
+        poster_path: item.poster_path ? String(item.poster_path) : null,
+      }));
 
     const headers: Record<string, string> = {};
     if (profileId) {
@@ -154,23 +183,21 @@ export async function syncUserDataWithCloud(profileId?: string): Promise<void> {
       localStorage.setItem(storageKey, JSON.stringify(cwMap));
     }
 
-    // 5. Update local watchlist with cloud items
+    // 5. Replace/update profile-scoped local watchlist with authoritative cloud favorites
     if (Array.isArray(response.watchlist)) {
-      const wlMap: Record<string, any> = rawWl ? JSON.parse(rawWl) : {};
+      const nextWlMap: Record<string, LocalWatchlistItem> = {};
       for (const item of response.watchlist) {
         const cleanId = getCleanMediaId(item.media_id || item.id);
         if (!cleanId) continue;
-        if (!wlMap[cleanId]) {
-          wlMap[cleanId] = {
-            id: item.media_id || item.id,
-            media_id: cleanId,
-            title: item.title || 'Untitled',
-            poster_path: item.poster_path || null,
-            media_type: item.media_type || 'movie',
-          };
-        }
+        nextWlMap[cleanId] = {
+          id: cleanId,
+          media_id: cleanId,
+          title: item.title || 'Untitled',
+          poster_path: item.poster_path || null,
+          media_type: item.media_type === 'tv' ? 'tv' : 'movie',
+        };
       }
-      localStorage.setItem(STORAGE_WL_KEY, JSON.stringify(wlMap));
+      writeWatchlistMap(nextWlMap, profileId);
     }
 
     // 6. Dispatch events to notify UI across all components

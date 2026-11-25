@@ -1,5 +1,3 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&family=Syne:wght@700;800&display=swap');
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -8,29 +6,30 @@
   :root {
     --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-display: 'Syne', sans-serif;
+    --font-serif: 'Instrument Serif', Georgia, serif;
     --font-mono: 'JetBrains Mono', monospace;
 
     /* NightCast Canonical Cinema Palette */
-    --color-bg: #0B131B;
+    --color-bg: #07090D;
     --color-accent-teal: #39AEA9;
     --color-blue-accent: #A4C8E1;
-    --color-muted-text: #8FA8AD;
-    --color-light-text: #F0F0F0;
+    --color-muted-text: #94A3B8;
+    --color-light-text: #F4F4F5;
 
-    --color-card: #142230;
-    --color-card-foreground: #F0F0F0;
-    --color-popover: #0F1A24;
-    --color-popover-foreground: #F0F0F0;
+    --color-card: #0E131B;
+    --color-card-foreground: #F4F4F5;
+    --color-popover: #0B0F16;
+    --color-popover-foreground: #F4F4F5;
     --color-primary: #39AEA9;
-    --color-primary-foreground: #0B131B;
-    --color-secondary: #142230;
-    --color-secondary-foreground: #F0F0F0;
-    --color-muted: #142230;
-    --color-muted-foreground: #8FA8AD;
-    --color-border: rgba(255, 255, 255, 0.12);
+    --color-primary-foreground: #07090D;
+    --color-secondary: #111822;
+    --color-secondary-foreground: #F4F4F5;
+    --color-muted: #111822;
+    --color-muted-foreground: #94A3B8;
+    --color-border: rgba(255, 255, 255, 0.1);
     --color-border-hover: rgba(57, 174, 169, 0.45);
-    --color-text-primary: #F0F0F0;
-    --color-text-secondary: #8FA8AD;
+    --color-text-primary: #F4F4F5;
+    --color-text-secondary: #94A3B8;
   }
 
   * {
@@ -38,13 +37,13 @@
   }
 
   body {
-    @apply text-[#F0F0F0] antialiased selection:bg-[#39AEA9]/30 selection:text-white overflow-x-hidden;
+    @apply text-[#F4F4F5] antialiased selection:bg-[#39AEA9]/30 selection:text-white overflow-x-hidden;
     font-family: var(--font-sans);
-    background-color: #0B131B;
+    background-color: #07090D;
   }
 
   *:focus-visible {
-    @apply outline-none ring-2 ring-[#39AEA9] ring-offset-2 ring-offset-[#0B131B];
+    @apply outline-none ring-2 ring-[#39AEA9] ring-offset-2 ring-offset-[#07090D];
   }
 }
 
@@ -60,15 +59,36 @@
   }
 }
 
+/* ♿ Reduced Transparency Support - Replaces frosted translucency with solid obsidian surfaces */
+@media (prefers-reduced-transparency: reduce) {
+  .obsidian-glass,
+  .obsidian-glass-interactive,
+  .glass-panel,
+  .glass-surface,
+  .glass-pill,
+  .glass-dropdown,
+  .apple-glass-panel,
+  .apple-glass-card,
+  .apple-blur-nav {
+    background: #0B1018 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
 html {
   scroll-behavior: smooth;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  overflow-x: clip;
+  max-width: 100%;
 }
 
 body {
   text-rendering: optimizeLegibility;
-  background-color: #0B131B;
+  background-color: #07090D;
+  overflow-x: clip;
+  max-width: 100%;
 }
 
 ::-webkit-scrollbar {
@@ -81,7 +101,7 @@ body {
   height: 0 !important;
 }
 ::-webkit-scrollbar-track {
-  background: #0B131B;
+  background: #07090D;
 }
 ::-webkit-scrollbar-thumb {
   background: rgba(143, 168, 173, 0.3);
@@ -150,42 +170,40 @@ body {
     @apply px-5 py-3 rounded-full bg-white/[0.07] hover:bg-white/[0.14] backdrop-blur-sm text-[#F0F0F0] font-sans font-medium text-xs tracking-wide flex items-center gap-2 hover:scale-[1.02] active:scale-[0.96] transition-[transform,background-color,border-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] shadow-[inset_0_1px_1px_rgba(255,255,255,0.15),0_8px_32px_rgba(0,0,0,0.6)] cursor-pointer border border-white/[0.12];
   }
 
-  /* Luxury Cinema 16:9 Landscape Card - Silky Smooth 3D Floating Motion */
+  /* Luxury Cinema 16:9 Landscape Card - Silky Smooth 120fps GPU Motion */
   .cinema-card-landscape {
-    @apply relative aspect-video w-full rounded-2xl overflow-hidden bg-[#0F1A24] border border-white/[0.08] transform-gpu;
-    transform: translate3d(0, 0, 0);
-    backface-visibility: hidden;
-    will-change: transform, box-shadow, border-color;
-    contain: paint layout;
-    transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
-                border-color 340ms cubic-bezier(0.22, 1, 0.36, 1),
-                box-shadow 340ms cubic-bezier(0.22, 1, 0.36, 1);
+    @apply relative aspect-video w-full rounded-2xl overflow-hidden bg-[#0C1017] border border-white/[0.08];
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.1), 0 10px 26px -10px rgba(0, 0, 0, 0.85);
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 240ms ease,
+                box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .cinema-card-landscape:hover {
-    transform: translate3d(0, -6px, 0) scale3d(1.025, 1.025, 1);
-    border-color: rgba(57, 174, 169, 0.6);
-    box-shadow: 0 20px 40px -10px rgba(0, 0, 0, 0.95),
-                0 0 28px -4px rgba(57, 174, 169, 0.4);
+    will-change: transform;
+    transform: translate3d(0, -5px, 0) scale3d(1.024, 1.024, 1);
+    border-color: rgba(57, 174, 169, 0.45);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.24),
+                0 22px 44px -12px rgba(0, 0, 0, 0.96),
+                0 0 28px -6px rgba(57, 174, 169, 0.34);
   }
 
-  /* Luxury Cinema 2:3 Portrait Poster Card - Silky Smooth 3D Floating Motion */
+  /* Luxury Cinema 2:3 Portrait Poster Card - Silky Smooth 120fps GPU Motion */
   .cinema-card-portrait {
-    @apply relative aspect-[2/3] w-full rounded-2xl overflow-hidden bg-[#0F1A24] border border-white/[0.08] transform-gpu;
-    transform: translate3d(0, 0, 0);
-    backface-visibility: hidden;
-    will-change: transform, box-shadow, border-color;
-    contain: paint layout;
-    transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
-                border-color 340ms cubic-bezier(0.22, 1, 0.36, 1),
-                box-shadow 340ms cubic-bezier(0.22, 1, 0.36, 1);
+    @apply relative aspect-[2/3] w-full rounded-2xl overflow-hidden bg-[#0C1017] border border-white/[0.08];
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.1), 0 10px 26px -10px rgba(0, 0, 0, 0.85);
+    transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+                border-color 240ms ease,
+                box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .cinema-card-portrait:hover {
-    transform: translate3d(0, -7px, 0) scale3d(1.035, 1.035, 1);
-    border-color: rgba(57, 174, 169, 0.65);
-    box-shadow: 0 24px 48px -12px rgba(0, 0, 0, 0.95),
-                0 0 32px -4px rgba(57, 174, 169, 0.45);
+    will-change: transform;
+    transform: translate3d(0, -6px, 0) scale3d(1.03, 1.03, 1);
+    border-color: rgba(57, 174, 169, 0.45);
+    box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.26),
+                0 24px 48px -12px rgba(0, 0, 0, 0.96),
+                0 0 32px -6px rgba(57, 174, 169, 0.38);
   }
 
   /* Refined Badges */
@@ -309,8 +327,264 @@ html[data-tv-mode="true"] .cinema-btn-secondary:focus-visible,
   box-shadow: 0 0 30px 6px rgba(57, 174, 169, 0.85), 0 0 60px 12px rgba(57, 174, 169, 0.4) !important;
 }
 
-/* Smooth exit transitions for non-focused elements */
-*:not(:focus-visible):not([data-tv-focused="true"]) {
+/* ==========================================================================
+   🎬 BESPOKE LIQUID OBSIDIAN GLASS & 120FPS GPU MOTION SYSTEM
+   ========================================================================== */
+
+@keyframes ken-burns-slow {
+  0% {
+    transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale3d(1.06, 1.06, 1) translate3d(-0.8%, -0.6%, 0);
+  }
+  100% {
+    transform: scale3d(1, 1, 1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes orbit-flow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+@keyframes nc-enter {
+  from {
+    opacity: var(--nc-enter-opacity, 1);
+    transform: translate3d(var(--nc-enter-x, 0), var(--nc-enter-y, 0), 0) scale(var(--nc-enter-scale, 1));
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes nc-row-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes nc-sheen-sweep {
+  0% {
+    transform: translate3d(-140%, 0, 0) skewX(-20deg);
+  }
+  100% {
+    transform: translate3d(240%, 0, 0) skewX(-20deg);
+  }
+}
+
+@layer utilities {
+  .animate-row-enter {
+    animation: nc-row-enter 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .animate-in {
+    animation: nc-enter 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .fade-in {
+    --nc-enter-opacity: 0;
+  }
+  .zoom-in-95 {
+    --nc-enter-scale: 0.95;
+  }
+  .slide-in-from-bottom-2 {
+    --nc-enter-y: 8px;
+  }
+  .slide-in-from-bottom-3 {
+    --nc-enter-y: 12px;
+  }
+  .slide-in-from-bottom-4 {
+    --nc-enter-y: 16px;
+  }
+  .slide-in-from-top-2 {
+    --nc-enter-y: -8px;
+  }
+  .slide-in-from-left-4 {
+    --nc-enter-x: -16px;
+  }
+  .slide-from-right {
+    --nc-enter-x: 24px;
+  }
+}
+
+@layer components {
+  .animate-ken-burns {
+    animation: ken-burns-slow 22s ease-in-out infinite;
+    will-change: transform;
+  }
+
+  .animate-orbit-flow {
+    animation: orbit-flow 1.8s linear infinite;
+  }
+
+  /* Optical light sweep for high-craft primary CTA buttons (GPU transform-only) */
+  .btn-sheen {
+    position: relative;
+    overflow: hidden;
+    isolation: isolate;
+  }
+
+  .btn-sheen::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: 0;
+    width: 45%;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.42) 50%,
+      transparent 100%
+    );
+    transform: translate3d(-140%, 0, 0) skewX(-20deg);
+    pointer-events: none;
+  }
+
+  .btn-sheen:hover::after {
+    animation: nc-sheen-sweep 700ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+
+  /* Tactile Obsidian Glass — high-contrast dark tint + refractive top hairline */
+  .obsidian-glass {
+    background: linear-gradient(
+      155deg,
+      rgba(18, 23, 32, 0.84) 0%,
+      rgba(10, 14, 20, 0.86) 45%,
+      rgba(7, 9, 13, 0.92) 100%
+    );
+    backdrop-filter: blur(20px) saturate(155%);
+    -webkit-backdrop-filter: blur(20px) saturate(155%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.18),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.03),
+      0 20px 50px -12px rgba(0, 0, 0, 0.88);
+  }
+
+  /* Interactive Specular Glass with GPU cursor spotlight via --gx / --gy */
+  .obsidian-glass-interactive {
+    position: relative;
+    background: linear-gradient(
+      155deg,
+      rgba(255, 255, 255, 0.085) 0%,
+      rgba(255, 255, 255, 0.02) 45%,
+      rgba(10, 17, 25, 0.82) 100%
+    );
+    backdrop-filter: blur(24px) saturate(170%);
+    -webkit-backdrop-filter: blur(24px) saturate(170%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
+      0 18px 45px -12px rgba(0, 0, 0, 0.85);
+    transform: translate3d(0, 0, 0);
+    transition:
+      transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 260ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 260ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .obsidian-glass-interactive::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(
+      420px circle at var(--gx, 50%) var(--gy, 50%),
+      rgba(164, 200, 225, 0.16),
+      rgba(57, 174, 169, 0.07) 40%,
+      transparent 72%
+    );
+    transition: opacity 240ms ease;
+    z-index: 0;
+  }
+
+  .obsidian-glass-interactive:hover::before {
+    opacity: 1;
+  }
+
+  .obsidian-glass-interactive:hover {
+    transform: translate3d(0, -3px, 0);
+    border-color: rgba(164, 200, 225, 0.28);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.3),
+      0 24px 60px -14px rgba(0, 0, 0, 0.92),
+      0 0 30px -10px rgba(57, 174, 169, 0.25);
+  }
+
+  /* Subtle cinematic film-grain texture (non-intrusive tactile finish) */
+  .cinema-grain-overlay {
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.35'/%3E%3C/svg%3E");
+    opacity: 0.035;
+    mix-blend-mode: overlay;
+    pointer-events: none;
+  }
+
+  /* Soft horizontal edge mask for smooth row fading */
+  @media (min-width: 640px) {
+    .edge-fade-x {
+      mask-image: linear-gradient(to right, transparent 0%, black 22px, black calc(100% - 22px), transparent 100%);
+      -webkit-mask-image: linear-gradient(to right, transparent 0%, black 22px, black calc(100% - 22px), transparent 100%);
+    }
+  }
+
+  /* Bespoke Frosted Glass Range Slider */
+  .cinema-range {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 8px;
+    border-radius: 9999px;
+    background: linear-gradient(90deg, rgba(57, 174, 169, 0.28), rgba(164, 200, 225, 0.28));
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.65);
+    outline: none;
+    cursor: pointer;
+  }
+
+  .cinema-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 9999px;
+    background: radial-gradient(circle at 35% 35%, #ffffff 0%, #a4c8e1 45%, #39aea9 100%);
+    border: 2px solid rgba(255, 255, 255, 0.85);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.8), 0 0 16px rgba(57, 174, 169, 0.65);
+    transform: translate3d(0, 0, 0);
+    transition: transform 180ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 180ms ease;
+  }
+
+  .cinema-range::-webkit-slider-thumb:hover {
+    transform: scale3d(1.14, 1.14, 1);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.9), 0 0 22px rgba(57, 174, 169, 0.9);
+  }
+
+  .cinema-range::-moz-range-thumb {
+    width: 20px;
+    height: 20px;
+    border-radius: 9999px;
+    background: radial-gradient(circle at 35% 35%, #ffffff 0%, #a4c8e1 45%, #39aea9 100%);
+    border: 2px solid rgba(255, 255, 255, 0.85);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.8), 0 0 16px rgba(57, 174, 169, 0.65);
+    cursor: pointer;
+  }
+
+  /* Perforated Screening Ticket Notch */
+  .ticket-card-mask {
+    position: relative;
+  }
+}
+
+/* Smooth exit transitions scoped strictly to TV focusable elements (no global * overhead) */
+html[data-tv-mode="true"] [data-tv-card="true"]:not(:focus-visible):not([data-tv-focused="true"]) {
   transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1),
               box-shadow 220ms cubic-bezier(0.16, 1, 0.3, 1),
               outline 200ms ease;

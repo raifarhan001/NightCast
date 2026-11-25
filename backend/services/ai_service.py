@@ -1,10 +1,13 @@
+import asyncio
+import json
 import logging
+import threading
 import uuid
 import numpy as np
 import httpx
 from sqlalchemy.orm import Session
 from sqlalchemy import text
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
 
 from config import settings
 import models
@@ -14,26 +17,41 @@ from database import is_sqlite
 
 logger = logging.getLogger("nightcast_ai")
 
-# 384-dimensional vocabulary mapping for local offline semantic search
-VOCABULARY = [
+# Deduplicated 384-dimensional vocabulary mapping for local offline semantic search
+_RAW_VOCABULARY = [
     "space", "interstellar", "galaxy", "universe", "time", "astronaut", "nasa", "wormhole", "physics", "sci-fi",
     "science", "fiction", "mars", "alien", "star", "planet", "future", "futuristic", "apocalypse", "earth",
     "dune", "desert", "spice", "sand", "empire", "messiah", "prophecy", "war", "battle", "combat",
     "nuclear", "atomic", "bomb", "oppenheimer", "physicist", "history", "biography", "warfare", "military", "weapon",
     "creature", "monster", "vampire", "horror", "scary", "ghost", "dark", "supernatural", "mystery", "detective",
     "murder", "crime", "police", "sheriff", "school", "academy", "boarding", "magic", "gothic", "spooky",
-    "family", "media", "empire", "billionaire", "corporate", "succession", "power", "money", "greed", "business",
+    "family", "media", "billionaire", "corporate", "succession", "power", "money", "greed", "business",
     "sibling", "rivalry", "father", "son", "daughter", "office", "work", "job", "memory", "severance",
     "corporation", "surgical", "division", "work-life", "balance", "conspiracy", "thriller", "suspense", "mind", "bending",
-    "inception", "dream", "subconscious", "heist", "maze", "reality", "illusion", " Nolan ", " Villeneuve ", " Burton ",
-    "action", "adventure", "drama", "comedy", "romance", "fantasy", "superhero", "marvel", "avengers", "endgame"
+    "inception", "dream", "subconscious", "heist", "maze", "reality", "illusion", "nolan", "villeneuve", "burton",
+    "action", "adventure", "drama", "comedy", "romance", "fantasy", "superhero", "marvel", "avengers", "endgame",
 ]
+VOCABULARY = list(dict.fromkeys(w.lower().strip() for w in _RAW_VOCABULARY if w and w.strip()))
 
-# Ensure the vocab list has exactly 384 words (pad if needed)
 while len(VOCABULARY) < 384:
     VOCABULARY.append(f"pad_keyword_{len(VOCABULARY)}")
+VOCABULARY = VOCABULARY[:384]
 
-VOCAB_MAP = {word.lower().strip(): idx for idx, word in enumerate(VOCABULARY)}
+VOCAB_MAP = {word: idx for idx, word in enumerate(VOCABULARY)}
+
+_VECTOR_LOCK = threading.Lock()
+_VECTOR_CACHE: Dict[str, Any] = {
+    "signature": None,
+    "items": [],       # list of metadata dicts
+    "matrix": None,    # L2-normalized (N, 384) float32 ndarray
+}
+
+
+def invalidate_vector_cache() -> None:
+    with _VECTOR_LOCK:
+        _VECTOR_CACHE["signature"] = None
+        _VECTOR_CACHE["items"] = []
+        _VECTOR_CACHE["matrix"] = None
 
 def get_local_embedding(text_content: str) -> List[float]:
     """
@@ -94,96 +112,152 @@ async def get_embedding(text_content: str) -> List[float]:
         return emb
     return get_local_embedding(text_content)
 
-def local_cosine_similarity(query_vector: List[float], metadata_list: List[models.SemanticMetadata], limit: int) -> List[Dict[str, Any]]:
-    hits = []
-    q_arr = np.array(query_vector)
-    norm_q = np.linalg.norm(q_arr)
-    if norm_q == 0:
-        norm_q = 1.0
-        
-    for item in metadata_list:
-        emb_val = item.embedding
-        if not emb_val:
-            continue
-            
+def _parse_embedding_vector(emb_val: Any) -> Optional[np.ndarray]:
+    if not emb_val:
+        return None
+    try:
         if isinstance(emb_val, str):
-            try:
-                val_str = emb_val.strip()
-                if val_str.startswith('['):
-                    val_str = val_str[1:]
-                if val_str.endswith(']'):
-                    val_str = val_str[:-1]
-                emb_list = [float(x) for x in val_str.split(',') if x.strip()]
-                e_arr = np.array(emb_list)
-            except Exception as e:
-                logger.error(f"Failed parsing local sqlite embedding string: {e}")
-                continue
+            parsed = json.loads(emb_val.strip())
+            arr = np.asarray(parsed, dtype=np.float32)
         else:
-            try:
-                e_arr = np.array(emb_val)
-            except Exception:
-                continue
-                
-        norm_e = np.linalg.norm(e_arr)
-        if norm_e == 0:
-            norm_e = 1.0
-            
-        dot = np.dot(q_arr, e_arr)
-        similarity = dot / (norm_q * norm_e)
-        distance = float(1.0 - similarity)
-        
-        hits.append({
+            arr = np.asarray(emb_val, dtype=np.float32)
+    except Exception:
+        return None
+    if arr.shape != (384,) or not np.all(np.isfinite(arr)):
+        return None
+    norm = float(np.linalg.norm(arr))
+    if norm <= 0.0:
+        return None
+    return arr / norm
+
+
+def _load_cached_matrix(db: Session) -> Tuple[List[Dict[str, str]], Optional[np.ndarray]]:
+    rows = db.query(
+        models.SemanticMetadata.media_id,
+        models.SemanticMetadata.media_type,
+        models.SemanticMetadata.title,
+        models.SemanticMetadata.description,
+        models.SemanticMetadata.updated_at,
+    ).all()
+    sig = (
+        len(rows),
+        max((str(r.updated_at or "") for r in rows), default=""),
+    )
+    with _VECTOR_LOCK:
+        if _VECTOR_CACHE["signature"] == sig and _VECTOR_CACHE["matrix"] is not None:
+            return _VECTOR_CACHE["items"], _VECTOR_CACHE["matrix"]
+
+    # Cache miss: fetch full embeddings once and pre-normalize (N, 384) matrix
+    full_rows = db.query(models.SemanticMetadata).all()
+    items: List[Dict[str, str]] = []
+    vectors: List[np.ndarray] = []
+    for item in full_rows:
+        vec = _parse_embedding_vector(item.embedding)
+        if vec is None:
+            continue
+        items.append({
             "media_id": item.media_id,
             "media_type": item.media_type,
             "title": item.title,
             "description": item.description,
-            "distance": distance
         })
-        
-    hits = sorted(hits, key=lambda x: x["distance"])[:limit]
-    return hits
+        vectors.append(vec)
 
-async def search_semantic_media(db: Session, query: str, limit: int = 12) -> List[Dict[str, Any]]:
-    query_vector = await get_embedding(query)
-    
+    matrix = np.vstack(vectors) if vectors else None
+    with _VECTOR_LOCK:
+        _VECTOR_CACHE["signature"] = sig
+        _VECTOR_CACHE["items"] = items
+        _VECTOR_CACHE["matrix"] = matrix
+    return items, matrix
+
+
+def local_cosine_similarity(query_vector: List[float], metadata_list: List[models.SemanticMetadata], limit: int) -> List[Dict[str, Any]]:
+    """Vectorized cosine similarity over raw SemanticMetadata ORM list (kept for backwards compatibility)."""
+    q_arr = np.asarray(query_vector, dtype=np.float32)
+    if q_arr.shape != (384,) or not np.all(np.isfinite(q_arr)):
+        return []
+    norm_q = float(np.linalg.norm(q_arr))
+    if norm_q <= 0.0:
+        return []
+    q_norm = q_arr / norm_q
+
+    items: List[Dict[str, str]] = []
+    vecs: List[np.ndarray] = []
+    for item in metadata_list:
+        vec = _parse_embedding_vector(item.embedding)
+        if vec is None:
+            continue
+        items.append({
+            "media_id": item.media_id,
+            "media_type": item.media_type,
+            "title": item.title,
+            "description": item.description,
+        })
+        vecs.append(vec)
+
+    if not vecs:
+        return []
+    mat = np.vstack(vecs)
+    sims = np.nan_to_num(mat @ q_norm, nan=-1.0)
+    top_idx = np.argsort(-sims)[:max(limit, 0)]
+    return [
+        {
+            **items[i],
+            "distance": float(1.0 - float(sims[i])),
+        }
+        for i in top_idx
+    ]
+
+
+def _query_vectors_sync(db: Session, query_vector: List[float], limit: int) -> List[Dict[str, Any]]:
     if is_sqlite:
-        all_meta = db.query(models.SemanticMetadata).all()
-        results = local_cosine_similarity(query_vector, all_meta, limit)
-        hits = []
-        for r in results:
-            hits.append({
-                "media_id": r["media_id"],
-                "media_type": r["media_type"],
-                "title": r["title"],
-                "description": r["description"],
-                "score": float(1.0 - r["distance"])
-            })
-        return hits
-    
-    # Direct SQL query using pgvector distance operator <=>
+        q_arr = np.asarray(query_vector, dtype=np.float32)
+        if q_arr.shape != (384,) or not np.all(np.isfinite(q_arr)):
+            return []
+        norm_q = float(np.linalg.norm(q_arr))
+        if norm_q <= 0.0:
+            return []
+        q_norm = q_arr / norm_q
+
+        items, matrix = _load_cached_matrix(db)
+        if matrix is None or not items:
+            return []
+        sims = np.nan_to_num(matrix @ q_norm, nan=-1.0)
+        top_idx = np.argsort(-sims)[:max(limit, 0)]
+        return [
+            {
+                **items[i],
+                "score": float(sims[i]),
+            }
+            for i in top_idx
+        ]
+
+    # Postgres pgvector path with explicit CAST(:vector AS vector)
     sql = text(
         """
-        SELECT media_id, media_type, title, description, (embedding <=> :vector) as distance
+        SELECT media_id, media_type, title, description, (embedding <=> CAST(:vector AS vector)) AS distance
         FROM semantic_metadata
         ORDER BY distance ASC
         LIMIT :limit
         """
     )
-    # Convert query vector to string format for Postgres vector type
-    vector_str = "[" + ",".join(map(str, query_vector)) + "]"
-    
+    vector_str = "[" + ",".join(f"{float(x):.6f}" for x in query_vector) + "]"
     results = db.execute(sql, {"vector": vector_str, "limit": limit}).fetchall()
-    
-    hits = []
-    for r in results:
-        hits.append({
+    return [
+        {
             "media_id": r.media_id,
             "media_type": r.media_type,
             "title": r.title,
             "description": r.description,
-            "score": float(1.0 - r.distance)  # Cosine similarity
-        })
-    return hits
+            "score": float(1.0 - float(r.distance or 0.0)),
+        }
+        for r in results
+    ]
+
+
+async def search_semantic_media(db: Session, query: str, limit: int = 12) -> List[Dict[str, Any]]:
+    query_vector = await get_embedding(query)
+    return await asyncio.to_thread(_query_vectors_sync, db, query_vector, limit)
 
 async def ingest_media_metadata(db: Session, media_id: str, media_type: str, title: str, overview: str, genres: List[str]):
     description = f"Title: {title}. Overview: {overview}. Genres: {', '.join(genres)}."
@@ -208,6 +282,7 @@ async def ingest_media_metadata(db: Session, media_id: str, media_type: str, tit
         )
         db.add(new_meta)
     db.commit()
+    invalidate_vector_cache()
 
 
 async def populate_mock_embeddings(db: Session):
@@ -228,73 +303,121 @@ async def populate_mock_embeddings(db: Session):
     except Exception as e:
         logger.error(f"Failed to pre-populate database: {e}")
 
+def _normalize_uuid(profile_id: Any) -> Any:
+    if isinstance(profile_id, str):
+        try:
+            return uuid.UUID(profile_id)
+        except (ValueError, TypeError):
+            return profile_id
+    return profile_id
+
+
+def build_profile_taste_context(db: Session, profile_id: Any) -> Dict[str, Any]:
+    """
+    Extracts structured taste signals (favorites, watch history, continue watching, and reviews)
+    for a given profile so Pick For Me, Blend, and Recommendations share one single source of truth.
+    """
+    target_profile_id = _normalize_uuid(profile_id)
+    profile = db.query(models.Profile).filter(models.Profile.id == target_profile_id).first()
+    profile_name = profile.name if profile else "Viewer"
+
+    favorites = (
+        db.query(models.Favorite)
+        .filter(models.Favorite.profile_id == target_profile_id)
+        .order_by(models.Favorite.created_at.desc())
+        .limit(20)
+        .all()
+    )
+    history = (
+        db.query(models.WatchHistory)
+        .filter(models.WatchHistory.profile_id == target_profile_id)
+        .order_by(models.WatchHistory.watched_at.desc())
+        .limit(20)
+        .all()
+    )
+    continue_items = (
+        db.query(models.ContinueWatching)
+        .filter(models.ContinueWatching.profile_id == target_profile_id)
+        .order_by(models.ContinueWatching.updated_at.desc())
+        .limit(10)
+        .all()
+    )
+    reviews = (
+        db.query(models.Review)
+        .filter(models.Review.profile_id == target_profile_id)
+        .order_by(models.Review.rating.desc(), models.Review.created_at.desc())
+        .limit(10)
+        .all()
+    )
+
+    seed_titles: List[Dict[str, Any]] = []
+    seen_keys = set()
+    exclude_ids = set()
+
+    for f in favorites:
+        mtype = f.media_type or "movie"
+        key = f"{mtype}:{f.media_id}"
+        exclude_ids.add(key)
+        if key not in seen_keys:
+            seen_keys.add(key)
+            seed_titles.append({
+                "id": str(f.media_id),
+                "media_type": mtype,
+                "title": f.title,
+                "poster_path": f.poster_path,
+                "source": "favorite",
+            })
+
+    for h in history:
+        mtype = h.media_type or "movie"
+        key = f"{mtype}:{h.media_id}"
+        if (h.progress_percent or 0) >= 85:
+            exclude_ids.add(key)
+        if key not in seen_keys and len(seed_titles) < 16:
+            seen_keys.add(key)
+            seed_titles.append({
+                "id": str(h.media_id),
+                "media_type": mtype,
+                "title": h.title,
+                "poster_path": h.poster_path,
+                "source": "history",
+            })
+
+    for c in continue_items:
+        mtype = c.media_type or "movie"
+        exclude_ids.add(f"{mtype}:{c.media_id}")
+
+    high_rated_ids = [f"{r.media_type or 'movie'}:{r.media_id}" for r in reviews if (r.rating or 0) >= 7.5]
+    low_rated_ids = [f"{r.media_type or 'movie'}:{r.media_id}" for r in reviews if (r.rating or 0) < 5.0]
+    exclude_ids.update(low_rated_ids)
+
+    pref_texts = [f"Favorite: {f.title}" for f in favorites[:10]]
+    pref_texts.extend(f"Watched: {h.title}" for h in history[:10])
+
+    return {
+        "profile_id": str(target_profile_id),
+        "profile_name": profile_name,
+        "seed_titles": seed_titles,
+        "favorite_titles": [f.title for f in favorites],
+        "watched_titles": [h.title for h in history],
+        "high_rated_ids": high_rated_ids,
+        "exclude_ids": list(exclude_ids),
+        "summary_text": ". ".join(pref_texts),
+    }
+
+
 async def get_ai_recommendations(db: Session, profile_id: Any, limit: int = 12) -> List[Dict[str, Any]]:
     """
     Builds profile-oriented semantic matches.
     It compiles a user profile embedding based on their history and favorites,
-    then queries pgvector for matching movies/TV.
+    then queries pgvector / local vector store for matching movies/TV.
     """
-    # Normalize profile_id to UUID object or string to prevent StatementError with UUID column
-    target_profile_id = profile_id
-    if isinstance(profile_id, str):
-        try:
-            target_profile_id = uuid.UUID(profile_id)
-        except (ValueError, TypeError):
-            target_profile_id = profile_id
+    taste = await asyncio.to_thread(build_profile_taste_context, db, profile_id)
+    profile_summary = taste["summary_text"]
 
-    # 1. Fetch profile favorites
-    favorites = db.query(models.Favorite).filter(models.Favorite.profile_id == target_profile_id).all()
-    # 2. Fetch profile watch history
-    history = db.query(models.WatchHistory).filter(models.WatchHistory.profile_id == target_profile_id).limit(10).all()
-    
-    if not favorites and not history:
-        # No preferences loaded yet - return default semantic matches for "popular space mind bending"
+    if not profile_summary:
         return await search_semantic_media(db, "space movie Christopher Nolan Mind-Bending", limit)
 
-    # 3. Create profile description string
-    pref_texts = []
-    for f in favorites:
-        pref_texts.append(f"Favorite: {f.title}")
-    for h in history:
-        pref_texts.append(f"Watched: {h.title}")
-        
-    profile_summary = ". ".join(pref_texts)
     profile_vector = await get_embedding(profile_summary)
-    
-    # 4. Find closest titles in pgvector store
-    if is_sqlite:
-        all_meta = db.query(models.SemanticMetadata).all()
-        results = local_cosine_similarity(profile_vector, all_meta, limit)
-        recs = []
-        for r in results:
-            recs.append({
-                "media_id": r["media_id"],
-                "media_type": r["media_type"],
-                "title": r["title"],
-                "description": r["description"],
-                "score": float(1.0 - r["distance"])
-            })
-        return recs
-
-    sql = text(
-        """
-        SELECT media_id, media_type, title, description, (embedding <=> :vector) as distance
-        FROM semantic_metadata
-        ORDER BY distance ASC
-        LIMIT :limit
-        """
-    )
-    vector_str = "[" + ",".join(map(str, profile_vector)) + "]"
-    results = db.execute(sql, {"vector": vector_str, "limit": limit}).fetchall()
-    
-    recs = []
-    for r in results:
-        recs.append({
-            "media_id": r.media_id,
-            "media_type": r.media_type,
-            "title": r.title,
-            "description": r.description,
-            "score": float(1.0 - r.distance)
-        })
-    return recs
+    return await asyncio.to_thread(_query_vectors_sync, db, profile_vector, limit)
 

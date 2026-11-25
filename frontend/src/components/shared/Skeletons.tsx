@@ -1,6 +1,6 @@
 import React from "react";
 
-const shimmer = "relative overflow-hidden bg-white/[0.04] backdrop-blur-2xl border border-white/[0.12] shadow-[inset_0_1px_1px_rgba(255,255,255,0.15)] rounded-2xl before:absolute before:inset-0 before:-translate-x-full before:animate-shimmer before:bg-gradient-to-r before:from-transparent before:via-white/[0.08] before:to-transparent";
+const shimmer = "relative overflow-hidden bg-white/[0.04] border border-white/[0.12] shadow-[inset_0_1px_1px_rgba(255,255,255,0.1)] rounded-2xl before:absolute before:inset-0 before:-translate-x-full before:animate-shimmer before:bg-gradient-to-r before:from-transparent before:via-white/[0.08] before:to-transparent";
 
 export function PosterSkeleton({ className = "" }: { className?: string }) {
   return (

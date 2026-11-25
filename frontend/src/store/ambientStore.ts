@@ -7,6 +7,7 @@ interface AmbientState {
   activeTitle: string | null;
   clearTimeoutId: any | null;
   setHeroBackdrop: (backdrop?: string | null, title?: string | null) => void;
+  clearHeroBackdrop: () => void;
   setActiveBackdrop: (backdrop?: string | null, title?: string | null) => void;
   clearActiveBackdrop: (delayMs?: number) => void;
 }
@@ -24,6 +25,10 @@ export const useAmbientStore = create<AmbientState>((set, get) => ({
       heroBackdrop: backdrop,
       heroTitle: title || null,
     });
+  },
+
+  clearHeroBackdrop: () => {
+    set({ heroBackdrop: null, heroTitle: null });
   },
 
   setActiveBackdrop: (backdrop, title) => {

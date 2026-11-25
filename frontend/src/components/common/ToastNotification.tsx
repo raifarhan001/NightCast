@@ -4,17 +4,27 @@ import React, { useState, useEffect, useCallback } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, Bookmark, AlertCircle, X } from "lucide-react";
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface ToastData {
   id: string;
   message: string;
   type?: "success" | "info" | "error";
+  action?: ToastAction;
 }
 
-export function triggerToast(message: string, type: "success" | "info" | "error" = "success") {
+export function triggerToast(
+  message: string,
+  type: "success" | "info" | "error" = "success",
+  action?: ToastAction
+) {
   if (typeof window !== "undefined") {
     window.dispatchEvent(
       new CustomEvent("nightcast:toast", {
-        detail: { message, type },
+        detail: { message, type, action },
       })
     );
   }
@@ -29,20 +39,25 @@ export default function ToastNotification() {
 
   useEffect(() => {
     const handleToastEvent = (event: Event) => {
-      const customEvent = event as CustomEvent<{ message: string; type?: "success" | "info" | "error" }>;
+      const customEvent = event as CustomEvent<{
+        message: string;
+        type?: "success" | "info" | "error";
+        action?: ToastAction;
+      }>;
       if (!customEvent.detail || !customEvent.detail.message) return;
 
       const newToast: ToastData = {
         id: `${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
         message: customEvent.detail.message,
         type: customEvent.detail.type || "success",
+        action: customEvent.detail.action,
       };
 
       setToasts((prev) => [...prev.slice(-2), newToast]);
 
       setTimeout(() => {
         removeToast(newToast.id);
-      }, 3500);
+      }, newToast.action ? 5500 : 3500);
     };
 
     window.addEventListener("nightcast:toast", handleToastEvent);
@@ -54,7 +69,7 @@ export default function ToastNotification() {
       role="status"
       aria-live="polite"
       aria-atomic="true"
-      className="fixed bottom-20 right-4 sm:bottom-8 sm:right-8 z-[99999] flex flex-col gap-2 pointer-events-none select-none"
+      className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] right-4 sm:bottom-[calc(2rem+env(safe-area-inset-bottom))] sm:right-8 z-[99999] flex flex-col gap-2 pointer-events-none select-none"
     >
       <AnimatePresence mode="popLayout">
         {toasts.map((t) => {
@@ -88,6 +103,18 @@ export default function ToastNotification() {
               <span className="text-xs font-sans font-semibold tracking-wide">
                 {t.message}
               </span>
+              {t.action && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    t.action?.onClick();
+                    removeToast(t.id);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-[#39AEA9] hover:bg-[#49c5bf] text-[#070D14] text-xs font-bold shrink-0 cursor-pointer transition"
+                >
+                  {t.action.label}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => removeToast(t.id)}

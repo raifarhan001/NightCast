@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { getSafeRedirectTarget } from "../../lib/urlSafety";
 
 export default async function RegisterPage({
   searchParams,
@@ -6,8 +7,8 @@ export default async function RegisterPage({
   searchParams?: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
   const params = await searchParams;
-  const redirectTarget = params?.redirect
-    ? `?redirect=${encodeURIComponent(String(params.redirect))}`
-    : "";
-  redirect(`/signup${redirectTarget}`);
+  const raw = params?.redirect ? String(params.redirect) : "";
+  const safeTarget = getSafeRedirectTarget(raw);
+  const redirectQuery = safeTarget !== "/" ? `?redirect=${encodeURIComponent(safeTarget)}` : "";
+  redirect(`/signup${redirectQuery}`);
 }

@@ -51,16 +51,19 @@ function ScrollRestorer() {
 
     isRestoringRef.current = true;
     let attempts = 0;
-    const maxAttempts = 25; // Retry for up to ~1.8 seconds while dynamic content/skeletons load
+    const maxAttempts = 25;
+    let cancelled = false;
+    let rafId: number | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
     const tryRestore = () => {
+      if (cancelled) return;
       attempts++;
       const maxScroll = Math.max(
         0,
         document.documentElement.scrollHeight - window.innerHeight
       );
 
-      // If document has grown enough to satisfy at least 85% of targetY or maxScroll is reached
       if (maxScroll >= targetY || attempts >= maxAttempts) {
         window.scrollTo({
           top: Math.min(targetY, maxScroll),
@@ -70,22 +73,25 @@ function ScrollRestorer() {
         return;
       }
 
-      // Try scrolling anyway and retry next frame / timeout
       window.scrollTo({
         top: Math.min(targetY, maxScroll),
         behavior: "instant" as ScrollBehavior,
       });
 
-      requestAnimationFrame(() => {
-        setTimeout(tryRestore, 60);
+      rafId = requestAnimationFrame(() => {
+        if (!cancelled) {
+          retryTimer = setTimeout(tryRestore, 60);
+        }
       });
     };
 
-    // Initial micro-delay for DOM to attach
     const initialTimer = setTimeout(tryRestore, 30);
 
     return () => {
+      cancelled = true;
       clearTimeout(initialTimer);
+      if (retryTimer) clearTimeout(retryTimer);
+      if (rafId !== null) cancelAnimationFrame(rafId);
       isRestoringRef.current = false;
     };
   }, [currentKey, pathname]);

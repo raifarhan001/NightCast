@@ -11,7 +11,10 @@ interface ProfileSelectorModalProps {
 }
 
 export default function ProfileSelectorModal({ isOpen = true, onClose }: ProfileSelectorModalProps) {
-  const { activeProfile, profiles, setActiveProfile, logout } = useUserStore();
+  const activeProfile = useUserStore((s) => s.activeProfile);
+  const profiles = useUserStore((s) => s.profiles);
+  const setActiveProfile = useUserStore((s) => s.setActiveProfile);
+  const logout = useUserStore((s) => s.logout);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {

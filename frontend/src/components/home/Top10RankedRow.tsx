@@ -24,7 +24,7 @@ interface Top10RankedRowProps {
   items: RankedItem[];
 }
 
-export default function Top10RankedRow({
+function Top10RankedRow({
   title = "Top 10 Movies & Shows",
   items = [],
 }: Top10RankedRowProps) {
@@ -99,7 +99,7 @@ export default function Top10RankedRow({
             type="button"
             onClick={() => handleScroll("left")}
             disabled={!showLeftArrow}
-            className={`w-10 h-10 rounded-full border border-white/[0.12] bg-[#0B131B]/80 hover:bg-[#39AEA9]/30 hover:border-[#39AEA9]/70 backdrop-blur-2xl backdrop-saturate-150 text-[#F0F0F0] hover:text-white flex items-center justify-center transform-gpu transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.15),0_8px_24px_rgba(0,0,0,0.7)] hover:shadow-[0_0_24px_rgba(57,174,169,0.55)] hover:scale-115 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9] ${
+            className={`w-10 h-10 rounded-full border border-white/[0.12] bg-[#07090D]/85 hover:bg-[#39AEA9]/30 hover:border-[#39AEA9]/70 backdrop-blur-xl text-[#F4F4F5] hover:text-white flex items-center justify-center transition-all duration-250 ease-[cubic-bezier(0.34,1.56,0.64,1)] cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.14),0_8px_24px_rgba(0,0,0,0.75)] hover:shadow-[0_0_24px_rgba(57,174,169,0.5)] hover:scale-110 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9] ${
               !showLeftArrow ? "opacity-30 cursor-not-allowed pointer-events-none" : ""
             }`}
             aria-label="Scroll left"
@@ -110,7 +110,7 @@ export default function Top10RankedRow({
             type="button"
             onClick={() => handleScroll("right")}
             disabled={!showRightArrow}
-            className={`w-10 h-10 rounded-full border border-white/[0.12] bg-[#0B131B]/80 hover:bg-[#39AEA9]/30 hover:border-[#39AEA9]/70 backdrop-blur-2xl backdrop-saturate-150 text-[#F0F0F0] hover:text-white flex items-center justify-center transform-gpu transition-all duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.15),0_8px_24px_rgba(0,0,0,0.7)] hover:shadow-[0_0_24px_rgba(57,174,169,0.55)] hover:scale-115 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9] ${
+            className={`w-10 h-10 rounded-full border border-white/[0.12] bg-[#07090D]/85 hover:bg-[#39AEA9]/30 hover:border-[#39AEA9]/70 backdrop-blur-xl text-[#F4F4F5] hover:text-white flex items-center justify-center transition-all duration-250 ease-[cubic-bezier(0.34,1.56,0.64,1)] cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.14),0_8px_24px_rgba(0,0,0,0.75)] hover:shadow-[0_0_24px_rgba(57,174,169,0.5)] hover:scale-110 active:scale-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9] ${
               !showRightArrow ? "opacity-30 cursor-not-allowed pointer-events-none" : ""
             }`}
             aria-label="Scroll right"
@@ -124,8 +124,8 @@ export default function Top10RankedRow({
       <div
         ref={rowRef}
         onScroll={checkScrollPosition}
-        className="flex items-center gap-3 sm:gap-6 overflow-x-auto no-scrollbar scrollbar-hide scroll-smooth snap-x snap-mandatory pt-2 pb-6 px-1 overscroll-x-contain touch-pan-x transform-gpu"
-        style={{ contain: "layout style paint", WebkitOverflowScrolling: "touch" }}
+        className="flex items-center gap-3 sm:gap-6 overflow-x-auto no-scrollbar scrollbar-hide scroll-smooth snap-x snap-mandatory pt-2 pb-6 px-1 sm:px-2 edge-fade-x overscroll-x-contain touch-pan-x"
+        style={{ contain: "layout style", WebkitOverflowScrolling: "touch" }}
       >
         {top10Items.map((item, index) => (
           <RankedCardItem key={`${item.id}-${index + 1}`} item={item} rank={index + 1} />
@@ -134,6 +134,8 @@ export default function Top10RankedRow({
     </section>
   );
 }
+
+export default React.memo(Top10RankedRow);
 
 const RankedCardItem = React.memo(function RankedCardItem({ item, rank }: { item: RankedItem; rank: number }) {
   const [imgError, setImgError] = useState(false);
@@ -153,13 +155,14 @@ const RankedCardItem = React.memo(function RankedCardItem({ item, rank }: { item
   return (
     <Link
       href={`/${type}/${item.id}`}
+      prefetch={false}
       onClick={() => soundFx.playTap()}
       aria-label={`Rank ${rank}: Watch ${displayTitle}`}
       data-tv-card="true"
-      className="group/item relative flex items-center shrink-0 snap-start select-none cursor-pointer transform-gpu rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B131B]"
+      className="group/item relative flex items-center shrink-0 snap-start select-none cursor-pointer rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9] focus-visible:ring-offset-2 focus-visible:ring-offset-[#07090D]"
     >
-      {/* Monumental Modern Rank Number */}
-      <div className="relative z-0 select-none pointer-events-none shrink-0 transform-gpu transition-all duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/item:scale-105 group-hover/item:-translate-x-1">
+      {/* Monumental Modern Rank Number (GPU parallax pull on hover) */}
+      <div className="relative z-0 select-none pointer-events-none shrink-0 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/item:scale-[1.07] group-hover/item:-translate-x-2">
         <svg
           className="h-[175px] sm:h-[215px] md:h-[245px] w-auto shrink-0 drop-shadow-[0_8px_16px_rgba(0,0,0,0.9)]"
           viewBox={svgViewBox}
@@ -170,11 +173,11 @@ const RankedCardItem = React.memo(function RankedCardItem({ item, rank }: { item
             x="50%"
             y="88%"
             textAnchor="middle"
-            fill="#0B131B"
-            stroke="#8FA8AD"
+            fill="#07090D"
+            stroke="#64748B"
             strokeWidth="3.5"
             strokeLinejoin="round"
-            className="font-extrabold group-hover/item:stroke-[#39AEA9] group-hover/item:fill-[#39AEA9]/25 transition-all duration-350 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            className="font-extrabold group-hover/item:stroke-[#39AEA9] group-hover/item:fill-[#39AEA9]/20 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
             style={{
               fontSize: isTwoDigits ? "140px" : "165px",
               fontFamily: "Syne, sans-serif",
@@ -187,8 +190,7 @@ const RankedCardItem = React.memo(function RankedCardItem({ item, rank }: { item
 
       {/* Vertical Poster Card with Rounded-2xl and 3D Floating Motion */}
       <div
-        style={{ transform: "translate3d(0, 0, 0)", contain: "paint layout" }}
-        className="relative z-10 -ml-7 sm:-ml-9 md:-ml-12 w-28 sm:w-36 md:w-40 aspect-[2/3] rounded-2xl overflow-hidden bg-[#0F1A24] border border-white/[0.12] shadow-[0_8px_24px_rgba(0,0,0,0.75)] transform-gpu transition-all duration-350 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/item:-translate-y-2 group-hover/item:scale-[1.035] group-hover/item:border-[#39AEA9]/60 group-hover/item:shadow-[0_24px_48px_-10px_rgba(0,0,0,0.95),0_0_30px_rgba(57,174,169,0.4)] will-change-transform"
+        className="relative z-10 -ml-7 sm:-ml-9 md:-ml-12 w-28 sm:w-36 md:w-40 aspect-[2/3] rounded-2xl overflow-hidden bg-[#0C1017] border border-white/[0.1] shadow-[0_8px_24px_rgba(0,0,0,0.75)] transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/item:-translate-y-2 group-hover/item:scale-[1.035] group-hover/item:border-[#39AEA9]/60 group-hover/item:shadow-[0_24px_48px_-10px_rgba(0,0,0,0.95),0_0_30px_rgba(57,174,169,0.35)] hover:will-change-transform"
       >
         <Image
           src={posterUrl}
@@ -197,7 +199,7 @@ const RankedCardItem = React.memo(function RankedCardItem({ item, rank }: { item
           sizes="(max-width: 768px) 144px, 160px"
           decoding="async"
           draggable={false}
-          className="object-cover rounded-2xl opacity-100 brightness-[0.96] select-none pointer-events-none transform-gpu will-change-transform transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/item:scale-108 group-hover/item:brightness-[1.03]"
+          className="object-cover rounded-2xl opacity-100 brightness-[0.96] select-none pointer-events-none transform-gpu transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/item:scale-[1.08] group-hover/item:brightness-[1.03]"
           loading="lazy"
           placeholder="blur"
           blurDataURL={ImageService.getBlurHash()}

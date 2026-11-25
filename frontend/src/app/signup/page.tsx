@@ -6,8 +6,8 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { Mail, Lock, Eye, EyeOff, UserPlus, AlertCircle, Loader2, ArrowRight, CheckCircle2 } from "lucide-react";
 import { apiFetch, setStoredToken } from "../../lib/api";
+import { getSafeRedirectTarget } from "../../lib/urlSafety";
 import { useUserStore } from "../../store/userStore";
-import { syncUserDataWithCloud } from "../../lib/sync";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -20,8 +20,7 @@ function SignupForm() {
 
   React.useEffect(() => {
     if (initialized && user) {
-      const target = decodeURIComponent(returnUrl);
-      router.replace(target.startsWith("/") && !target.startsWith("/signup") && !target.startsWith("/login") ? target : "/");
+      router.replace(getSafeRedirectTarget(returnUrl));
     }
   }, [initialized, user, returnUrl, router]);
 
@@ -37,10 +36,7 @@ function SignupForm() {
     setError(null);
 
     const cleanEmail = email.trim().toLowerCase();
-    const cleanPassword = password.trim();
-    const cleanConfirm = confirmPassword.trim();
 
-    // Client-side validations
     if (!cleanEmail) {
       setError("Please enter your email address.");
       return;
@@ -51,17 +47,17 @@ function SignupForm() {
       return;
     }
 
-    if (!cleanPassword) {
+    if (!password) {
       setError("Password cannot be empty.");
       return;
     }
 
-    if (cleanPassword.length < 6) {
-      setError("Password must be at least 6 characters long.");
+    if (password.length < 8) {
+      setError("Password must be at least 8 characters long.");
       return;
     }
 
-    if (cleanPassword !== cleanConfirm) {
+    if (password !== confirmPassword) {
       setError("Passwords do not match. Please re-enter.");
       return;
     }
@@ -71,39 +67,27 @@ function SignupForm() {
     try {
       const res = await apiFetch("/api/auth/register", {
         method: "POST",
-        body: JSON.stringify({ email: cleanEmail, password: cleanPassword }),
+        body: JSON.stringify({ email: cleanEmail, password }),
       });
 
       if (!res?.access_token) {
         throw new Error("Registration succeeded but no access token was returned.");
       }
 
-      // Store token in both localStorage and cookie
       setStoredToken(res.access_token);
 
-      // Load user details
       const me = res.user?.id ? res.user : await apiFetch("/api/auth/me");
       if (!me || !me.id) {
         throw new Error("Failed to initialize user session.");
       }
       setUser(me);
 
-      // Load primary profile created by backend
       const profiles = await fetchProfiles();
       if (profiles && profiles.length > 0) {
         setActiveProfile(profiles[0]);
-        await syncUserDataWithCloud(profiles[0].id).catch(() => {});
       }
 
-      // Smooth redirect to requested page or home
-      const decodedTarget = decodeURIComponent(returnUrl);
-      const safeTarget = decodedTarget.startsWith("/") && 
-                         !decodedTarget.startsWith("/login") && 
-                         !decodedTarget.startsWith("/signup") && 
-                         !decodedTarget.startsWith("/register")
-        ? decodedTarget 
-        : "/";
-      router.push(safeTarget);
+      router.push(getSafeRedirectTarget(returnUrl));
       router.refresh();
     } catch (err: any) {
       const msg = err?.message || "Failed to create account. Please try again.";
@@ -114,7 +98,7 @@ function SignupForm() {
   };
 
   return (
-    <div className="relative min-h-[calc(100vh-5rem)] flex items-center justify-center px-4 py-12 select-none">
+    <div className="relative min-h-[calc(100vh-5rem)] flex items-center justify-center px-4 py-12">
       {/* Background radial gradient glow */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden">
         <div className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[550px] h-[550px] bg-[#39AEA9]/12 rounded-full blur-[140px]" />
@@ -149,7 +133,7 @@ function SignupForm() {
               exit={{ opacity: 0, height: 0, marginBottom: 0 }}
               className="overflow-hidden"
             >
-              <div className="flex items-start gap-3 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs font-sans leading-relaxed">
+              <div role="alert" className="flex items-start gap-3 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/25 text-rose-300 text-xs font-sans leading-relaxed">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
                 <span className="flex-1">{error}</span>
               </div>
@@ -161,10 +145,11 @@ function SignupForm() {
         <form onSubmit={handleSubmit} className="space-y-4 font-sans">
           {/* Email input */}
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-[#A4C8E1]">Email Address</label>
+            <label htmlFor="signup-email" className="block text-xs font-medium text-[#A4C8E1]">Email Address</label>
             <div className="relative">
               <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8FA8AD]" />
               <input
+                id="signup-email"
                 type="email"
                 required
                 autoComplete="email"
@@ -175,21 +160,24 @@ function SignupForm() {
                   if (error) setError(null);
                 }}
                 disabled={loading}
-                className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/[0.04] border border-white/[0.1] focus:border-[#39AEA9] focus:bg-white/[0.06] text-white placeholder-[#8FA8AD]/50 text-sm outline-none transition-all duration-200"
+                className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/[0.04] border border-white/[0.1] focus:border-[#39AEA9] focus:bg-white/[0.06] text-white placeholder-[#8FA8AD]/80 text-sm outline-none transition-all duration-200"
               />
             </div>
           </div>
 
           {/* Password input */}
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-[#A4C8E1]">
-              Password <span className="text-[#8FA8AD] font-normal">(min. 6 characters)</span>
+            <label htmlFor="signup-password" className="block text-xs font-medium text-[#A4C8E1]">
+              Password <span className="text-[#8FA8AD] font-normal">(min. 8 characters)</span>
             </label>
             <div className="relative">
               <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8FA8AD]" />
               <input
+                id="signup-password"
                 type={showPassword ? "text" : "password"}
                 required
+                minLength={8}
+                maxLength={72}
                 autoComplete="new-password"
                 placeholder="Create a strong password"
                 value={password}
@@ -198,7 +186,7 @@ function SignupForm() {
                   if (error) setError(null);
                 }}
                 disabled={loading}
-                className="w-full pl-10 pr-11 py-3 rounded-xl bg-white/[0.04] border border-white/[0.1] focus:border-[#39AEA9] focus:bg-white/[0.06] text-white placeholder-[#8FA8AD]/50 text-sm outline-none transition-all duration-200"
+                className="w-full pl-10 pr-11 py-3 rounded-xl bg-white/[0.04] border border-white/[0.1] focus:border-[#39AEA9] focus:bg-white/[0.06] text-white placeholder-[#8FA8AD]/80 text-sm outline-none transition-all duration-200"
               />
               <button
                 type="button"
@@ -213,12 +201,15 @@ function SignupForm() {
 
           {/* Confirm Password input */}
           <div className="space-y-1.5">
-            <label className="block text-xs font-medium text-[#A4C8E1]">Confirm Password</label>
+            <label htmlFor="signup-confirm-password" className="block text-xs font-medium text-[#A4C8E1]">Confirm Password</label>
             <div className="relative">
               <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8FA8AD]" />
               <input
+                id="signup-confirm-password"
                 type={showPassword ? "text" : "password"}
                 required
+                minLength={8}
+                maxLength={72}
                 autoComplete="new-password"
                 placeholder="Re-enter your password"
                 value={confirmPassword}
@@ -227,8 +218,16 @@ function SignupForm() {
                   if (error) setError(null);
                 }}
                 disabled={loading}
-                className="w-full pl-10 pr-11 py-3 rounded-xl bg-white/[0.04] border border-white/[0.1] focus:border-[#39AEA9] focus:bg-white/[0.06] text-white placeholder-[#8FA8AD]/50 text-sm outline-none transition-all duration-200"
+                className="w-full pl-10 pr-11 py-3 rounded-xl bg-white/[0.04] border border-white/[0.1] focus:border-[#39AEA9] focus:bg-white/[0.06] text-white placeholder-[#8FA8AD]/80 text-sm outline-none transition-all duration-200"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword(!showPassword)}
+                aria-label={showPassword ? "Hide confirm password" : "Show confirm password"}
+                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#8FA8AD] hover:text-white transition-colors cursor-pointer"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
           </div>
 

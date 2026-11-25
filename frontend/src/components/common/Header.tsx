@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef, Suspense } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter, usePathname } from "next/navigation";
+import { motion } from "framer-motion";
 import {
   Search,
   SlidersHorizontal,
@@ -19,6 +20,7 @@ import {
   ChevronDown,
   Compass,
   Sparkles,
+  Users,
 } from "lucide-react";
 import ProfileSelectorModal from "../profile/ProfileSelectorModal";
 import { apiFetch, MediaItem } from "../../lib/api";
@@ -26,12 +28,12 @@ import { ImageService } from "../../lib/ImageService";
 import { useUserStore } from "../../store/userStore";
 
 const MOOD_PRESETS = [
-  { label: "🧠 Mind-Bending", query: "mind-bending sci-fi with crazy plot twists" },
-  { label: "🌌 Cosmic Wonder", query: "deep space exploration like Interstellar" },
-  { label: "🍿 Feel-Good", query: "hilarious feel-good comedy for relaxing" },
-  { label: "⚡ High Stakes", query: "intense fast-paced action survival thriller" },
-  { label: "😭 Heartfelt Drama", query: "deeply emotional heartwarming drama tearjerker" },
-  { label: "🔪 Dark Neo-Noir", query: "gritty atmospheric crime mystery thriller" },
+  { label: "Mind-Bending", query: "mind-bending sci-fi with crazy plot twists" },
+  { label: "Cosmic Wonder", query: "deep space exploration like Interstellar" },
+  { label: "Feel-Good", query: "hilarious feel-good comedy for relaxing" },
+  { label: "High Stakes", query: "intense fast-paced action survival thriller" },
+  { label: "Heartfelt Drama", query: "deeply emotional heartwarming drama tearjerker" },
+  { label: "Dark Neo-Noir", query: "gritty atmospheric crime mystery thriller" },
 ];
 
 const CATEGORIES = [
@@ -69,11 +71,13 @@ function HeaderContent() {
   const [isAiMode, setIsAiMode] = useState(false);
   const [aiMoodData, setAiMoodData] = useState<{ vibe: string; reasoning: string; results: any[] } | null>(null);
 
-  const { user, activeProfile } = useUserStore();
+  const user = useUserStore((s) => s.user);
+  const activeProfile = useUserStore((s) => s.activeProfile);
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const categoriesContainerRef = useRef<HTMLDivElement>(null);
   const mobileCategoriesRef = useRef<HTMLDivElement>(null);
+  const mobileCategoriesBtnRef = useRef<HTMLButtonElement>(null);
   const router = useRouter();
   const pathname = usePathname();
 
@@ -220,7 +224,8 @@ function HeaderContent() {
       }
       const inDesktopCategories = categoriesContainerRef.current?.contains(target);
       const inMobileCategories = mobileCategoriesRef.current?.contains(target);
-      if (!inDesktopCategories && !inMobileCategories) {
+      const inMobileCategoriesBtn = mobileCategoriesBtnRef.current?.contains(target);
+      if (!inDesktopCategories && !inMobileCategories && !inMobileCategoriesBtn) {
         setIsCategoriesOpen(false);
       }
     };
@@ -330,7 +335,7 @@ function HeaderContent() {
     },
     {
       id: "shows",
-      label: "TV Shows",
+      label: "Shows",
       icon: Tv,
       href: "/shows",
       isActive: pathname.startsWith("/shows") || pathname.startsWith("/tv") || pathname.startsWith("/watch/tv"),
@@ -355,28 +360,42 @@ function HeaderContent() {
       id: "watchlist",
       label: "Watchlist",
       icon: Bookmark,
-      href: "/profile",
-      isActive: pathname.startsWith("/profile"),
+      href: "/watchlist",
+      isActive: pathname.startsWith("/watchlist"),
+    },
+    {
+      id: "ai-studio",
+      label: "Studio",
+      icon: Compass,
+      href: "/ai",
+      isActive: pathname.startsWith("/ai"),
+    },
+    {
+      id: "party",
+      label: "Party",
+      icon: Users,
+      href: "/party",
+      isActive: pathname.startsWith("/party"),
     },
   ];
 
   return (
     <>
       <header
-        className={`fixed top-0 inset-x-0 z-50 select-none transform-gpu transition-[transform,opacity,background-color,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] px-4 sm:px-6 md:px-8 lg:px-10 py-3 sm:py-4 pointer-events-none ${
+        className={`fixed top-0 inset-x-0 z-50 select-none transform-gpu transition-[transform,opacity,background-color,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] px-3 sm:px-5 lg:px-8 py-2.5 sm:py-3 pointer-events-none ${
           isHeaderVisible
             ? "translate-y-0 opacity-100"
             : "-translate-y-full opacity-0"
         } ${
           isScrolled
-            ? "bg-[#0B131B]/92 backdrop-blur-md border-b border-white/[0.08] shadow-[0_12px_36px_rgba(0,0,0,0.8)]"
-            : "bg-transparent"
+            ? "bg-[#07090D]/92 backdrop-blur-xl border-b border-white/[0.08] shadow-[0_12px_36px_rgba(0,0,0,0.85)]"
+            : "bg-gradient-to-b from-[#07090D]/80 via-[#07090D]/30 to-transparent"
         }`}
       >
-        <div className="max-w-[1800px] mx-auto flex items-center justify-between gap-3 sm:gap-6">
-          {/* Left: Navigation Buttons Capsule (Pure Floating Capsule) */}
+        <div className="max-w-[1800px] mx-auto flex items-center justify-between gap-2 lg:gap-4 min-w-0">
+          {/* Left: Navigation Buttons Capsule (Refractive Obsidian Glass with Sliding Pill) */}
           <nav
-            className="pointer-events-auto hidden md:flex items-center gap-1 p-1 rounded-full bg-white/[0.06] hover:bg-white/[0.08] backdrop-blur-md border border-white/[0.12] shadow-[inset_0_1px_1px_rgba(255,255,255,0.15),0_8px_24px_rgba(0,0,0,0.4)] transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)]"
+            className="pointer-events-auto hidden md:flex items-center gap-0.5 p-1 rounded-full obsidian-glass transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] shrink-0"
             aria-label="Main Navigation"
           >
             {navItems.map((item) => {
@@ -388,14 +407,26 @@ function HeaderContent() {
                   href={item.href}
                   onClick={item.onClick}
                   aria-current={active ? "page" : undefined}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold tracking-wide transform-gpu transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.96] cursor-pointer ${
+                  className={`relative flex items-center gap-1 xl:gap-1.5 px-2 lg:px-2 xl:px-2.5 py-1.5 rounded-full text-[11px] xl:text-xs font-medium tracking-wide transition-colors duration-200 active:scale-[0.96] cursor-pointer whitespace-nowrap ${
                     active
-                      ? "bg-[#39AEA9]/20 text-[#39AEA9] border border-[#39AEA9]/50 shadow-[inset_0_1px_1px_rgba(255,255,255,0.2),0_0_14px_rgba(57,174,169,0.35)]"
-                      : "text-[#8FA8AD] hover:text-[#F0F0F0] hover:bg-white/[0.08] border border-transparent"
+                      ? "text-white font-semibold"
+                      : "text-neutral-300/85 hover:text-white"
                   }`}
                 >
+                  {active && (
+                    <motion.span
+                      layoutId="header-active-pill"
+                      transition={{ type: "spring", stiffness: 380, damping: 32 }}
+                      className="absolute inset-0 rounded-full bg-[#39AEA9]/22 border border-[#39AEA9]/50 shadow-[inset_0_1px_0_rgba(255,255,255,0.2),0_0_18px_rgba(57,174,169,0.28)] -z-10"
+                    />
+                  )}
                   <Icon className={`w-3.5 h-3.5 ${active ? "text-[#39AEA9]" : ""}`} />
                   <span>{item.label}</span>
+                  {item.id === "ai-studio" && (
+                    <span className="px-1.5 py-[1px] rounded-full text-[9px] font-bold uppercase tracking-wider bg-amber-400 text-[#07090D] leading-none">
+                      AI
+                    </span>
+                  )}
                 </Link>
               );
             })}
@@ -407,7 +438,7 @@ function HeaderContent() {
                 onClick={() => setIsCategoriesOpen((prev) => !prev)}
                 aria-expanded={isCategoriesOpen}
                 aria-label="Categories menu"
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold tracking-wide transform-gpu transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.96] cursor-pointer ${
+                className={`flex items-center gap-1 xl:gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-full text-[11px] xl:text-xs font-semibold tracking-wide transform-gpu transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.96] cursor-pointer whitespace-nowrap ${
                   isCategoriesOpen
                     ? "bg-[#39AEA9]/20 text-[#39AEA9] border border-[#39AEA9]/50 shadow-[inset_0_1px_1px_rgba(255,255,255,0.2),0_0_14px_rgba(57,174,169,0.35)]"
                     : "text-[#8FA8AD] hover:text-[#F0F0F0] hover:bg-white/[0.08] border border-transparent"
@@ -444,26 +475,31 @@ function HeaderContent() {
           </nav>
 
           {/* Right on Desktop / Full Width on Mobile: Search & Profile Capsules */}
-          <div className="pointer-events-auto flex items-center justify-between md:justify-end gap-2 sm:gap-3 w-full md:w-auto">
+          <div className="pointer-events-auto flex items-center justify-between md:justify-end gap-2 w-full md:w-auto min-w-0">
             {/* Search Capsule */}
-            <div ref={searchContainerRef} className="relative flex-1 md:flex-initial">
+            <div ref={searchContainerRef} className="relative flex-1 md:flex-initial min-w-0 max-w-full md:max-w-[235px] lg:max-w-[300px] xl:max-w-[360px]">
               <form
                 onSubmit={handleSearchSubmit}
                 role="search"
-                className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-1.5 rounded-full backdrop-blur-2xl backdrop-saturate-150 transform-gpu transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] w-full ${
+                className={`flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-1 rounded-full backdrop-blur-xl backdrop-saturate-150 transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] w-full min-w-0 ${
                   isAiMode
-                    ? "bg-[#0B1A24]/90 border border-[#39AEA9]/50 shadow-[0_0_20px_rgba(57,174,169,0.3),inset_0_1px_1px_rgba(255,255,255,0.15)] ring-1 ring-[#39AEA9]/30"
-                    : "bg-white/[0.06] hover:bg-white/[0.1] focus-within:bg-white/[0.14] border border-white/[0.12] shadow-[inset_0_1px_1px_rgba(255,255,255,0.15),0_8px_24px_rgba(0,0,0,0.4)]"
+                    ? "bg-[#07090D]/92 border border-[#39AEA9]/60 shadow-[0_0_20px_rgba(57,174,169,0.3),inset_0_1px_1px_rgba(255,255,255,0.14)] ring-1 ring-[#39AEA9]/30"
+                    : "bg-[#07090D]/80 hover:bg-[#0D121B]/90 focus-within:bg-[#0D121B]/95 focus-within:ring-2 focus-within:ring-[#39AEA9]/60 border border-white/[0.14] shadow-[inset_0_1px_1px_rgba(255,255,255,0.14),0_8px_24px_rgba(0,0,0,0.55)]"
                 }`}
               >
                 {isAiMode ? (
                   <Sparkles className="w-3.5 h-3.5 text-[#39AEA9] animate-pulse shrink-0" />
                 ) : (
-                  <Search className="w-3.5 h-3.5 text-[#8FA8AD] shrink-0" />
+                  <Search className="w-3.5 h-3.5 text-[#9DB4B9] shrink-0" />
                 )}
                 <input
                   ref={searchInputRef}
                   type="search"
+                  role="combobox"
+                  aria-expanded={isSuggestionsOpen}
+                  aria-controls="search-suggestions-menu"
+                  aria-activedescendant={selectedIndex >= 0 ? `search-option-${selectedIndex}` : undefined}
+                  aria-autocomplete="list"
                   aria-label="Search movies, TV shows, and titles"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
@@ -475,18 +511,16 @@ function HeaderContent() {
                   onKeyDown={handleInputKeyDown}
                   placeholder={
                     isAiMode
-                      ? "✨ Mood ya plot describe karo (Urdu/English)..."
+                      ? "Describe mood or plot (Urdu / English)..."
                       : "Search for Movie or TV"
                   }
-                  className={`bg-transparent text-xs text-[#F0F0F0] placeholder-[#8FA8AD]/70 focus:outline-none font-sans transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
-                    isAiMode
-                      ? "w-full md:w-56 lg:w-64 md:focus:w-72 placeholder-[#39AEA9]/60"
-                      : "w-full md:w-44 lg:w-48 md:focus:w-56"
+                  className={`min-w-0 flex-1 bg-transparent text-base md:text-xs text-[#F4F4F5] placeholder-[#9DB4B9] focus:outline-none font-sans transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                    isAiMode ? "placeholder-[#5DD6D0]" : ""
                   }`}
                 />
                 {!searchQuery && !isAiMode && (
-                  <kbd className="hidden sm:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[9px] font-mono text-[#8FA8AD] bg-white/[0.08] border border-white/10 rounded pointer-events-none select-none">
-                    <span className="text-[8px]">Ctrl</span>
+                  <kbd className="hidden xl:inline-flex items-center gap-0.5 px-1.5 py-0.5 text-[10px] font-mono text-[#9DB4B9] bg-white/[0.08] border border-white/10 rounded pointer-events-none select-none shrink-0">
+                    <span>Ctrl</span>
                     <span>K</span>
                   </kbd>
                 )}
@@ -499,9 +533,9 @@ function HeaderContent() {
                       if (!isAiMode) setIsSuggestionsOpen(false);
                     }}
                     aria-label="Clear search query"
-                    className="text-[#8FA8AD] hover:text-[#F0F0F0] text-xs p-0.5 rounded-full transition focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
+                    className="text-[#9DB4B9] hover:text-[#F0F0F0] w-8 h-8 md:w-6 md:h-6 -my-1 flex items-center justify-center rounded-full transition shrink-0 focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
                   >
-                    <X className="w-3 h-3" />
+                    <X className="w-3.5 h-3.5" />
                   </button>
                 )}
 
@@ -514,15 +548,16 @@ function HeaderContent() {
                     setIsSuggestionsOpen(true);
                     setTimeout(() => searchInputRef.current?.focus(), 50);
                   }}
+                  aria-pressed={isAiMode}
                   aria-label="Toggle Gemini AI Mood Search"
-                  className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold transition-all duration-200 cursor-pointer shrink-0 select-none ${
+                  className={`flex items-center gap-1 px-2.5 min-h-[28px] md:min-h-[24px] rounded-full text-[11px] font-bold transition-all duration-200 cursor-pointer shrink-0 select-none ${
                     isAiMode
-                      ? "bg-gradient-to-r from-[#39AEA9] to-[#2D8E89] text-white shadow-[0_0_12px_rgba(57,174,169,0.5)] border border-[#39AEA9]"
-                      : "bg-white/[0.05] hover:bg-white/[0.12] text-[#8FA8AD] hover:text-[#39AEA9] border border-white/[0.08]"
+                      ? "bg-gradient-to-r from-[#39AEA9] to-[#2D8E89] text-[#070D14] shadow-[0_0_12px_rgba(57,174,169,0.5)] border border-[#39AEA9]"
+                      : "bg-white/[0.06] hover:bg-white/[0.12] text-[#A9C2C7] hover:text-[#39AEA9] border border-white/[0.12]"
                   }`}
                   title="Toggle Gemini AI Mood Search"
                 >
-                  <Sparkles className={`w-2.5 h-2.5 ${isAiMode ? "text-white" : "text-[#39AEA9]"}`} />
+                  <Sparkles className={`w-3 h-3 ${isAiMode ? "text-[#070D14]" : "text-[#39AEA9]"}`} />
                   <span>AI</span>
                 </button>
 
@@ -532,10 +567,10 @@ function HeaderContent() {
                   aria-label="Toggle genre filters"
                   aria-expanded={isFilterOpen}
                   aria-controls="genre-filter-dropdown"
-                  className="w-6 h-6 rounded-full flex items-center justify-center text-[#8FA8AD] hover:text-[#F0F0F0] hover:bg-white/10 transition cursor-pointer focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
+                  className="w-9 h-9 md:w-6 md:h-6 -my-1 rounded-full flex items-center justify-center text-[#9DB4B9] hover:text-[#F0F0F0] hover:bg-white/10 transition shrink-0 cursor-pointer focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
                   title="Filter Movies"
                 >
-                  <SlidersHorizontal className="w-3 h-3" />
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
                 </button>
               </form>
 
@@ -591,7 +626,7 @@ function HeaderContent() {
                       <div className="w-5 h-5 border-2 border-[#39AEA9]/30 border-t-[#39AEA9] animate-spin rounded-full" />
                       <span className="text-[11px] font-medium text-[#A4C8E1] animate-pulse">
                         {isAiMode
-                          ? "✨ Gemini is matching films to your vibe..."
+                          ? "Curating films to match your vibe..."
                           : "Searching..."}
                       </span>
                     </div>
@@ -607,6 +642,7 @@ function HeaderContent() {
 
                         return (
                           <button
+                            id={`search-option-${idx}`}
                             key={`${item.id}-${idx}`}
                             type="button"
                             role="option"
@@ -619,7 +655,7 @@ function HeaderContent() {
                                 : "hover:bg-white/[0.06]"
                             }`}
                           >
-                            <div className="relative w-9 h-13 rounded-lg overflow-hidden bg-black/40 shrink-0 border border-white/[0.12] mt-0.5">
+                            <div className="relative w-9 h-[52px] rounded-lg overflow-hidden bg-black/40 shrink-0 border border-white/[0.12] mt-0.5">
                               <Image
                                 src={posterUrl}
                                 alt={`${title} poster thumbnail`}
@@ -635,7 +671,7 @@ function HeaderContent() {
                                 }`}>
                                   {title}
                                 </h4>
-                                {item.vote_average && item.vote_average > 0 && (
+                                {(item.vote_average ?? 0) > 0 && (
                                   <div className="flex items-center gap-0.5 text-amber-400 font-semibold text-[10px] shrink-0">
                                     <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
                                     <span>{Number(item.vote_average).toFixed(1)}</span>
@@ -644,18 +680,18 @@ function HeaderContent() {
                               </div>
                               <div className="flex items-center gap-2 text-[10px] text-[#8FA8AD]">
                                 {isTv ? (
-                                  <span className="px-1.5 py-0.2 bg-[#39AEA9]/20 text-[9px] font-bold text-[#39AEA9] rounded border border-[#39AEA9]/30">
+                                  <span className="px-1.5 py-0.5 bg-[#39AEA9]/20 text-[9px] font-bold text-[#39AEA9] rounded border border-[#39AEA9]/30">
                                     TV Series
                                   </span>
                                 ) : (
-                                  <span className="px-1.5 py-0.2 bg-white/[0.08] text-[9px] font-bold text-[#A4C8E1] rounded border border-white/[0.12]">
+                                  <span className="px-1.5 py-0.5 bg-white/[0.08] text-[9px] font-bold text-[#A4C8E1] rounded border border-white/[0.12]">
                                     Movie
                                   </span>
                                 )}
                                 {year && <span>{year}</span>}
                                 {item.ai_vibe_tag && (
-                                  <span className="px-1.5 py-0.2 bg-[#39AEA9]/15 text-[9px] font-medium text-[#39AEA9] rounded border border-[#39AEA9]/25 truncate max-w-[120px]">
-                                    ✨ {item.ai_vibe_tag}
+                                  <span className="px-1.5 py-0.5 bg-[#39AEA9]/15 text-[9px] font-medium text-[#39AEA9] rounded border border-[#39AEA9]/25 truncate max-w-[120px]">
+                                    {item.ai_vibe_tag}
                                   </span>
                                 )}
                               </div>
@@ -693,6 +729,15 @@ function HeaderContent() {
                           </button>
                         ))}
                       </div>
+                      <div className="pt-2 border-t border-white/[0.08] flex items-center justify-between text-[11px]">
+                        <Link
+                          href="/ai"
+                          onClick={() => setIsSuggestionsOpen(false)}
+                          className="text-[#39AEA9] hover:underline font-semibold"
+                        >
+                          Open Cinema Studio (Order, Mood, Pick, Blend) &rarr;
+                        </Link>
+                      </div>
                     </div>
                   ) : (
                     <div className="p-4 text-center text-xs text-[#8FA8AD]">
@@ -716,21 +761,38 @@ function HeaderContent() {
               )}
             </div>
 
+            {/* Mobile Quick Categories Button (< md) */}
+            <button
+              ref={mobileCategoriesBtnRef}
+              type="button"
+              onClick={() => setIsCategoriesOpen((prev) => !prev)}
+              aria-expanded={isCategoriesOpen}
+              aria-label="Explore Genres"
+              className={`md:hidden w-11 h-11 rounded-full flex items-center justify-center border transition shrink-0 cursor-pointer ${
+                isCategoriesOpen
+                  ? "bg-[#39AEA9]/25 border-[#39AEA9]/60 text-[#39AEA9]"
+                  : "bg-[#07090D]/85 border-white/[0.14] text-neutral-300 hover:text-white"
+              }`}
+              title="Explore Genres"
+            >
+              <Layers className="w-4 h-4" />
+            </button>
+
             {/* Profile / Account Trigger */}
             {user ? (
               <button
                 type="button"
                 aria-label="User profile account selector"
                 onClick={() => setIsProfileModalOpen(true)}
-                className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] backdrop-blur-2xl backdrop-saturate-150 border border-white/[0.12] shadow-[inset_0_1px_1px_rgba(255,255,255,0.15),0_8px_24px_rgba(0,0,0,0.4)] text-[#F0F0F0] text-xs font-medium transition cursor-pointer active:scale-95 shrink-0 focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
+                className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 min-h-[44px] md:min-h-[36px] rounded-full bg-[#07090D]/85 hover:bg-[#0E131B]/95 backdrop-blur-xl backdrop-saturate-150 border border-white/[0.14] shadow-[inset_0_1px_1px_rgba(255,255,255,0.14),0_8px_24px_rgba(0,0,0,0.5)] text-[#F4F4F5] text-xs font-medium transition cursor-pointer active:scale-95 shrink-0 focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
                 title={activeProfile?.name || "Switch Profile"}
               >
                 {activeProfile ? (
-                  <div className="w-4 h-4 sm:w-5 sm:h-5 rounded-full bg-[#A4C8E1] text-[#0B131B] text-[10px] font-bold flex items-center justify-center uppercase shrink-0">
+                  <div className="w-5 h-5 rounded-full bg-[#A4C8E1] text-[#07090D] text-[10px] font-bold flex items-center justify-center uppercase shrink-0">
                     {activeProfile.name.slice(0, 1)}
                   </div>
                 ) : (
-                  <User className="w-3.5 h-3.5 text-white/80 shrink-0" />
+                  <User className="w-4 h-4 text-white/80 shrink-0" />
                 )}
                 <span className="hidden min-[480px]:inline text-xs font-medium">
                   {activeProfile?.name || "Profile"}
@@ -739,10 +801,10 @@ function HeaderContent() {
             ) : (
               <Link
                 href="/login"
-                className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-1.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] backdrop-blur-2xl backdrop-saturate-150 border border-white/[0.12] shadow-[inset_0_1px_1px_rgba(255,255,255,0.15),0_8px_24px_rgba(0,0,0,0.4)] text-[#F0F0F0] text-xs font-medium transition cursor-pointer active:scale-95 shrink-0 focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
+                className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 min-h-[44px] md:min-h-[36px] rounded-full bg-[#07090D]/85 hover:bg-[#0E131B]/95 backdrop-blur-xl backdrop-saturate-150 border border-white/[0.14] shadow-[inset_0_1px_1px_rgba(255,255,255,0.14),0_8px_24px_rgba(0,0,0,0.5)] text-[#F4F4F5] text-xs font-medium transition cursor-pointer active:scale-95 shrink-0 focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
                 title="Sign In / Register"
               >
-                <User className="w-3.5 h-3.5 text-white/80 shrink-0" />
+                <User className="w-4 h-4 text-white/80 shrink-0" />
                 <span className="hidden min-[480px]:inline text-xs font-medium">
                   Sign In
                 </span>
@@ -752,51 +814,41 @@ function HeaderContent() {
         </div>
       </header>
 
-      {/* Mobile Floating Bottom Navigation Capsule (< md) */}
+      {/* Mobile Floating Bottom Navigation Capsule (< md) — 5 crisp non-wrapping items */}
       <nav
-        className="md:hidden fixed bottom-3 sm:bottom-4 inset-x-2.5 max-w-md mx-auto z-50 pointer-events-auto p-1.5 rounded-full bg-[#0B131B]/85 backdrop-blur-2xl backdrop-saturate-150 border border-white/[0.14] shadow-[inset_0_1px_1px_rgba(255,255,255,0.18),0_12px_36px_rgba(0,0,0,0.9)] flex items-center justify-around select-none"
+        className="md:hidden fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] inset-x-3 max-w-md mx-auto z-50 pointer-events-auto p-1.5 rounded-full bg-[#07090D]/95 backdrop-blur-xl backdrop-saturate-150 border border-white/[0.16] shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_16px_40px_rgba(0,0,0,0.92)] grid grid-cols-5 gap-1 select-none"
         aria-label="Mobile Bottom Navigation"
       >
-        {navItems.map((item) => {
-          const Icon = item.icon;
-          const active = item.isActive;
-          return (
-            <Link
-              key={item.id}
-              href={item.href}
-              onClick={item.onClick}
-              aria-current={active ? "page" : undefined}
-              className={`flex flex-col items-center justify-center py-1 px-1.5 min-[380px]:px-2.5 rounded-full transition-all duration-200 ${
-                active
-                  ? "bg-[#39AEA9]/20 text-[#39AEA9] border border-[#39AEA9]/50 shadow-[0_0_10px_rgba(57,174,169,0.3)]"
-                  : "text-[#8FA8AD] hover:text-[#F0F0F0] border border-transparent"
-              }`}
-            >
-              <Icon className={`w-4 h-4 ${active ? "text-[#39AEA9]" : ""}`} />
-              <span className="text-[9px] font-medium tracking-tight mt-0.5">
-                {item.label}
-              </span>
-            </Link>
-          );
-        })}
-
-        {/* Categories Button in Mobile Bottom Capsule */}
-        <button
-          type="button"
-          onClick={() => setIsCategoriesOpen((prev) => !prev)}
-          aria-expanded={isCategoriesOpen}
-          aria-label="Explore Categories"
-          className={`flex flex-col items-center justify-center py-1 px-1.5 min-[380px]:px-2.5 rounded-full transition-all duration-200 cursor-pointer ${
-            isCategoriesOpen
-              ? "bg-[#39AEA9]/20 text-[#39AEA9] border border-[#39AEA9]/50 shadow-[0_0_10px_rgba(57,174,169,0.3)]"
-              : "text-[#8FA8AD] hover:text-[#F0F0F0] border border-transparent"
-          }`}
-        >
-          <Layers className={`w-4 h-4 ${isCategoriesOpen ? "text-[#39AEA9]" : ""}`} />
-          <span className="text-[9px] font-medium tracking-tight mt-0.5">
-            Genres
-          </span>
-        </button>
+        {navItems
+          .filter((item) => item.id !== "top-rated" && item.id !== "party")
+          .map((item) => {
+            const Icon = item.icon;
+            const active = item.isActive;
+            const mobileLabel =
+              item.id === "shows"
+                ? "Shows"
+                : item.id === "watchlist"
+                ? "Saved"
+                : item.label;
+            return (
+              <Link
+                key={item.id}
+                href={item.href}
+                onClick={item.onClick}
+                aria-current={active ? "page" : undefined}
+                className={`flex flex-col items-center justify-center min-h-[44px] py-1.5 px-1 rounded-full transition-all duration-200 whitespace-nowrap ${
+                  active
+                    ? "bg-[#39AEA9]/22 text-[#39AEA9] border border-[#39AEA9]/45 shadow-[0_0_12px_rgba(57,174,169,0.28)]"
+                    : "text-neutral-300 hover:text-white border border-transparent"
+                }`}
+              >
+                <Icon className={`w-4 h-4 shrink-0 ${active ? "text-[#39AEA9]" : ""}`} />
+                <span className="text-[11px] font-medium tracking-tight mt-0.5 leading-none whitespace-nowrap">
+                  {mobileLabel}
+                </span>
+              </Link>
+            );
+          })}
       </nav>
 
       {/* Mobile Categories Modal (Opened from Mobile Bottom Capsule) */}
@@ -812,10 +864,10 @@ function HeaderContent() {
             role="dialog"
             aria-modal="true"
             aria-label="Explore Genres"
-            className="md:hidden fixed bottom-20 inset-x-3.5 max-w-sm mx-auto bg-[#0B131B]/95 backdrop-blur-3xl border border-white/[0.14] rounded-3xl p-4 shadow-[0_24px_60px_rgba(0,0,0,0.95)] z-50 animate-in slide-in-from-bottom-3 duration-200"
+            className="md:hidden fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] inset-x-3.5 max-w-sm mx-auto bg-[#0B131B]/96 backdrop-blur-2xl border border-white/[0.14] rounded-3xl p-4 shadow-[0_24px_60px_rgba(0,0,0,0.95)] z-50 animate-in slide-in-from-bottom-3 duration-200"
           >
             <div className="flex items-center justify-between pb-3 border-b border-white/[0.08] mb-3">
-              <div className="flex items-center gap-2 text-[#A4C8E1] text-xs font-semibold uppercase tracking-wider">
+              <div className="flex items-center gap-2 text-[#A4C8E1] text-xs font-semibold tracking-wide">
                 <Compass className="w-4 h-4 text-[#39AEA9]" />
                 <span>Explore Genres</span>
               </div>
@@ -823,23 +875,35 @@ function HeaderContent() {
                 type="button"
                 onClick={() => setIsCategoriesOpen(false)}
                 aria-label="Close Explore Genres"
-                className="w-7 h-7 rounded-full flex items-center justify-center text-[#8FA8AD] hover:text-white bg-white/[0.06] border border-white/[0.08]"
+                className="w-10 h-10 -my-1.5 rounded-full flex items-center justify-center text-[#9DB4B9] hover:text-white bg-white/[0.06] border border-white/[0.1] cursor-pointer"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="grid grid-cols-2 gap-1.5 max-h-64 overflow-y-auto pr-1">
+            <div className="grid grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1">
               {CATEGORIES.map((cat) => (
                 <Link
                   key={cat.id}
                   href={cat.href}
                   onClick={() => setIsCategoriesOpen(false)}
-                  className="px-3 py-2 rounded-xl text-xs font-medium text-[#F0F0F0]/90 hover:text-white bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.06] hover:border-[#39AEA9]/30 transition-all flex items-center justify-between"
+                  className="px-3 min-h-[44px] rounded-xl text-xs font-medium text-[#F0F0F0]/90 hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] hover:border-[#39AEA9]/35 transition-all flex items-center justify-between"
                 >
                   <span className="truncate">{cat.name}</span>
-                  <span className="text-[10px] text-[#39AEA9] shrink-0">&rarr;</span>
+                  <span className="text-xs text-[#39AEA9] shrink-0">&rarr;</span>
                 </Link>
               ))}
+            </div>
+            <div className="mt-3 pt-3 border-t border-white/[0.08] flex items-center gap-2">
+              <Link
+                href="/party"
+                onClick={() => setIsCategoriesOpen(false)}
+                className="flex-1 px-3 min-h-[44px] rounded-xl bg-[#39AEA9]/18 hover:bg-[#39AEA9]/28 border border-[#39AEA9]/40 text-[#39AEA9] text-xs font-semibold flex items-center justify-between transition"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5" /> Watch Party Rooms
+                </span>
+                <span>&rarr;</span>
+              </Link>
             </div>
           </div>
         </>

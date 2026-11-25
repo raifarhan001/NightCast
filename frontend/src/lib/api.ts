@@ -1,4 +1,5 @@
 import { ZodMovieDetailSchema, ZodTvDetailSchema, ZodMediaListSchema, ZodTvSeasonDetailSchema } from './validation';
+import { readWatchlistMap } from './progress';
 const IS_SERVER = typeof window === 'undefined';
 
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://127.0.0.1:8001';
@@ -256,10 +257,12 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}): Pro
       }
     } catch (_) {}
 
-    // Clear stale stored token on any 401 auth failure (not login/register attempts where invalid credentials return 401)
+    // Clear stale stored token and profile state on any 401 auth failure (not login/register attempts)
     if (response.status === 401 && !cleanEndpoint.includes('/auth/login') && !cleanEndpoint.includes('/auth/register')) {
       setStoredToken(null);
       if (typeof window !== 'undefined') {
+        localStorage.removeItem('active_profile');
+        document.cookie = 'profile_id=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax';
         window.dispatchEvent(new CustomEvent('nightcast:auth-expired'));
       }
     }
@@ -329,18 +332,22 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}): Pro
       if (result.success) return result.data;
 
       if (Array.isArray(listData) && listData.length > 0) {
-        return listData.map((item: any) => ({
-          id: item?.id || Math.floor(Math.random() * 100000),
-          media_type: item?.media_type === 'tv' ? 'tv' : 'movie',
-          title: item?.title || item?.name || 'Untitled',
-          name: item?.name || item?.title || 'Untitled',
-          overview: item?.overview || '',
-          backdrop_path: item?.backdrop_path || null,
-          poster_path: item?.poster_path || null,
-          vote_average: item?.vote_average || 0,
-          release_date: item?.release_date || item?.first_air_date || '',
-          first_air_date: item?.first_air_date || item?.release_date || '',
-        }));
+        return listData.map((item: any) => {
+          const mType = item?.media_type === 'tv' ? 'tv' : 'movie';
+          const fallbackDate = item?.release_date || item?.first_air_date || '';
+          return {
+            id: item?.id || Math.floor(Math.random() * 100000),
+            media_type: mType,
+            title: item?.title || item?.name || 'Untitled',
+            name: item?.name || item?.title || 'Untitled',
+            overview: item?.overview || '',
+            backdrop_path: item?.backdrop_path || null,
+            poster_path: item?.poster_path || null,
+            vote_average: item?.vote_average || 0,
+            release_date: item?.release_date || (mType === 'movie' ? fallbackDate : ''),
+            first_air_date: mType === 'tv' ? (item?.first_air_date || fallbackDate) : '',
+          };
+        });
       }
       return [];
     }
@@ -348,4 +355,365 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}): Pro
   
   return rawData;
 }
+
+// ---------------------------------------------------------------------------
+// Nightcast AI Studio Types & Client Helpers
+// ---------------------------------------------------------------------------
+
+export interface AISeedInput {
+  id?: string | number;
+  media_type?: 'movie' | 'tv';
+  title: string;
+  poster_path?: string | null;
+}
+
+export interface MovieOrderEntry extends MediaItem {
+  release_rank: number;
+  chronological_rank: number;
+  era_label: string;
+  importance: 'essential' | 'recommended' | 'optional';
+  importance_label: string;
+  importance_color: string;
+  why_watch_here: string;
+  watch_note: string;
+  is_seed?: boolean;
+}
+
+export interface MovieOrderResponse {
+  seed: MediaItem & {
+    genres?: string[];
+    collection_name?: string | null;
+  };
+  universe_name: string;
+  universe_summary: string;
+  has_timeline_difference: boolean;
+  recommended_mode: 'release' | 'chronological';
+  generation_source?: 'gemini' | 'curated' | 'tmdb_fallback';
+  total_entries: number;
+  essential_count: number;
+  entries: MovieOrderEntry[];
+}
+
+export interface MoodMatchPayload {
+  mood?: string;
+  goal?: 'match' | 'shift';
+  pace?: number;
+  darkness?: number;
+  context?: string;
+  media_type?: 'all' | 'movie' | 'tv';
+  max_runtime?: number | null;
+  language?: string;
+  prompt?: string;
+  refinement?: string;
+  limit?: number;
+}
+
+export interface MoodMatchResponse {
+  vibe: string;
+  reasoning: string;
+  mood_color?: string;
+  playlist_tags?: string[];
+  generation_source?: 'gemini' | 'curated' | 'tmdb_fallback';
+  results: Array<MediaItem & { match_score?: number }>;
+}
+
+export interface PickForMePayload {
+  time_budget: 'quick' | 'standard' | 'epic' | 'binge';
+  company: 'solo' | 'date' | 'friends' | 'family';
+  risk_mode: 'history' | 'masterpiece' | 'hidden_gem' | 'wildcard';
+  exclude_ids?: Array<string | number>;
+  seed_favorites?: AISeedInput[];
+}
+
+export interface PickedTitle extends MediaItem {
+  runtime?: number | null;
+  match_score?: number;
+  headline?: string;
+  reasons?: string[];
+}
+
+export interface PickForMeResponse {
+  personal_note: string;
+  generation_source?: 'gemini' | 'curated' | 'tmdb_fallback';
+  spotlight: PickedTitle | null;
+  backups: PickedTitle[];
+}
+
+export interface BlendRequestPayload {
+  profile_a_id?: string;
+  profile_b_id?: string;
+  name_a?: string;
+  name_b?: string;
+  seeds_a?: AISeedInput[];
+  seeds_b?: AISeedInput[];
+  spice?: number;
+  media_type?: 'all' | 'movie' | 'tv';
+  limit?: number;
+}
+
+export interface BlendRecommendation extends MediaItem {
+  match_a?: number;
+  match_b?: number;
+  bridge_reason?: string;
+}
+
+export interface BlendResponse {
+  code?: string;
+  status?: 'waiting' | 'completed';
+  blend_title: string;
+  compatibility_score: number;
+  summary: string;
+  generation_source?: 'gemini' | 'curated' | 'tmdb_fallback';
+  person_a: {
+    name: string;
+    vibe: string;
+    seeds: AISeedInput[];
+  };
+  person_b: {
+    name: string;
+    vibe: string;
+    seeds: AISeedInput[];
+  };
+  shared_vibes: string[];
+  results: BlendRecommendation[];
+}
+
+export interface BlendInviteResponse {
+  code: string;
+  status: string;
+  creator_name: string;
+  creator_seeds: AISeedInput[];
+  spice_level: number;
+  share_path: string;
+}
+
+export function getLocalGuestSeeds(maxItems: number = 8): AISeedInput[] {
+  if (typeof window === 'undefined') return [];
+  const seeds: AISeedInput[] = [];
+  const seen = new Set<string>();
+  try {
+    const parsed = readWatchlistMap();
+    const list = Object.values(parsed || {});
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const title = item.title;
+      const id = String(item.media_id || item.id || '');
+      if (title && !seen.has(title.toLowerCase())) {
+        seen.add(title.toLowerCase());
+        seeds.push({
+          id: id || undefined,
+          media_type: item.media_type === 'tv' ? 'tv' : 'movie',
+          title,
+          poster_path: item.poster_path || null,
+        });
+      }
+      if (seeds.length >= maxItems) return seeds;
+    }
+  } catch {}
+  return seeds;
+}
+
+export async function fetchMovieOrder(mediaType: 'movie' | 'tv', tmdbId: string | number): Promise<MovieOrderResponse> {
+  return apiFetch(`/api/v1/ai/movie-order/${mediaType}/${tmdbId}`);
+}
+
+export async function fetchMoodMatch(payload: MoodMatchPayload): Promise<MoodMatchResponse> {
+  return apiFetch('/api/v1/ai/mood-match', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchPickForMe(payload: PickForMePayload): Promise<PickForMeResponse> {
+  return apiFetch('/api/v1/ai/pick-for-me', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchBlend(payload: BlendRequestPayload): Promise<BlendResponse> {
+  return apiFetch('/api/v1/ai/blend', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createBlendInvite(payload: {
+  profile_id?: string;
+  creator_name?: string;
+  seeds?: AISeedInput[];
+  spice?: number;
+}): Promise<BlendInviteResponse> {
+  return apiFetch('/api/v1/ai/blend/invite', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function joinBlendInvite(
+  code: string,
+  payload: {
+    profile_id?: string;
+    partner_name?: string;
+    seeds?: AISeedInput[];
+    spice?: number;
+    media_type?: 'all' | 'movie' | 'tv';
+  }
+): Promise<BlendResponse> {
+  return apiFetch(`/api/v1/ai/blend/join/${encodeURIComponent(code.trim())}`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getBlendSession(code: string): Promise<any> {
+  return apiFetch(`/api/v1/ai/blend/${encodeURIComponent(code.trim())}`);
+}
+
+// --- Watch Party Types & Client ---
+export interface WatchPartyParticipant {
+  client_id: string;
+  name: string;
+  is_host: boolean;
+  last_seen: string;
+}
+
+export interface WatchPartyMessage {
+  id: string;
+  client_id: string;
+  sender: string;
+  text: string;
+  kind: 'chat' | 'system';
+  created_at: string;
+}
+
+export interface WatchPartyReactionItem {
+  id: string;
+  emoji: string;
+  sender: string;
+  ts: number;
+}
+
+export interface WatchPartyRoom {
+  code: string;
+  media_id: string;
+  media_type: 'movie' | 'tv' | 'anime';
+  title: string;
+  poster_path?: string | null;
+  backdrop_path?: string | null;
+  season: number;
+  episode: number;
+  host_name: string;
+  host_client_id: string;
+  is_playing: boolean;
+  position_seconds: number;
+  estimated_position_seconds: number;
+  playback_updated_at: string;
+  revision: number;
+  participants: WatchPartyParticipant[];
+  messages: WatchPartyMessage[];
+  reactions: WatchPartyReactionItem[];
+  expires_at?: string | null;
+  server_now: string;
+}
+
+export interface WatchPartyUnchangedPoll {
+  unchanged: true;
+  revision: number;
+  is_playing: boolean;
+  estimated_position_seconds: number;
+  participants: WatchPartyParticipant[];
+  server_now: string;
+}
+
+export async function createWatchParty(payload: {
+  media_id: string | number;
+  media_type: 'movie' | 'tv' | 'anime';
+  title: string;
+  poster_path?: string | null;
+  backdrop_path?: string | null;
+  season?: number;
+  episode?: number;
+  host_name?: string;
+  client_id: string;
+  initial_seconds?: number;
+}): Promise<WatchPartyRoom> {
+  return apiFetch('/api/v1/party/create', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function getWatchParty(
+  code: string,
+  sinceRev: number = 0,
+  clientId: string = '',
+  viewerName: string = ''
+): Promise<WatchPartyRoom | WatchPartyUnchangedPoll> {
+  const qs = new URLSearchParams();
+  if (sinceRev > 0) qs.set('since_rev', String(sinceRev));
+  if (clientId) qs.set('client_id', clientId);
+  if (viewerName) qs.set('viewer_name', viewerName);
+  const query = qs.toString();
+  return apiFetch(`/api/v1/party/${encodeURIComponent(code.trim())}${query ? `?${query}` : ''}`);
+}
+
+export async function joinWatchParty(
+  code: string,
+  payload: { client_id: string; name?: string }
+): Promise<WatchPartyRoom> {
+  return apiFetch(`/api/v1/party/${encodeURIComponent(code.trim())}/join`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function syncWatchParty(
+  code: string,
+  payload: {
+    client_id: string;
+    sender_name?: string;
+    is_playing: boolean;
+    position_seconds: number;
+    season?: number;
+    episode?: number;
+    event: 'play' | 'pause' | 'seek' | 'episode' | 'countdown' | 'heartbeat';
+  }
+): Promise<WatchPartyRoom> {
+  return apiFetch(`/api/v1/party/${encodeURIComponent(code.trim())}/sync`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function postPartyChat(
+  code: string,
+  payload: { client_id: string; sender: string; text: string }
+): Promise<WatchPartyRoom> {
+  return apiFetch(`/api/v1/party/${encodeURIComponent(code.trim())}/chat`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function postPartyReaction(
+  code: string,
+  payload: { client_id: string; sender?: string; emoji: '🔥' | '😂' | '🤯' | '💔' | '👏' | '🍿' }
+): Promise<WatchPartyRoom> {
+  return apiFetch(`/api/v1/party/${encodeURIComponent(code.trim())}/react`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function leaveWatchParty(
+  code: string,
+  payload: { client_id: string; name?: string }
+): Promise<void> {
+  await apiFetch(`/api/v1/party/${encodeURIComponent(code.trim())}/leave`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
 

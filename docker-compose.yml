@@ -6,7 +6,7 @@ services:
     container_name: vidking_postgres
     environment:
       POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgrespassword
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgrespassword}
       POSTGRES_DB: vidking
     ports:
       - "5432:5432"
@@ -34,13 +34,16 @@ services:
     build: ./backend
     container_name: vidking_backend
     environment:
-      - DATABASE_URL=postgresql://postgres:postgrespassword@db:5432/vidking
+      - ENVIRONMENT=${ENVIRONMENT:-production}
+      - DATABASE_URL=postgresql://postgres:${POSTGRES_PASSWORD:-postgrespassword}@db:5432/vidking
       - REDIS_URL=redis://redis:6379/0
-      - TMDB_API_KEY=${TMDB_API_KEY:-""}
-      - JWT_SECRET=${JWT_SECRET:-supersecretjwtkey123!}
-      - OPENAI_API_KEY=${OPENAI_API_KEY:-""}
+      - TMDB_API_KEY=${TMDB_API_KEY:-}
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET (>= 32 chars) in environment}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - CORS_ORIGINS=${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
     ports:
-      - "8000:8080"
+      - "8001:8080"
     depends_on:
       db:
         condition: service_healthy
@@ -55,8 +58,9 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - NEXT_PUBLIC_API_BASE_URL=http://localhost:8000
-      - NEXT_PUBLIC_API_URL=http://localhost:8000
+      - BACKEND_URL=http://backend:8080
+      - NEXT_PUBLIC_API_BASE_URL=http://localhost:8001
+      - JWT_SECRET=${JWT_SECRET:?Set JWT_SECRET (>= 32 chars) in environment}
     depends_on:
       - backend
     networks:
