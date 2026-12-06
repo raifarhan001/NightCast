@@ -53,7 +53,7 @@ function formatClock(totalSeconds: number): string {
   return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
 
-function buildPartyWsUrl(roomCode: string): string {
+function buildPartyWsUrl(roomCode: string): string | null {
   const configuredWs = process.env.NEXT_PUBLIC_WS_URL?.trim();
   if (configuredWs) {
     return `${configuredWs.replace(/\/$/, "")}/api/v1/party/ws/${encodeURIComponent(roomCode)}`;
@@ -63,8 +63,11 @@ function buildPartyWsUrl(roomCode: string): string {
     return `${configuredApi.replace(/^http/, "ws").replace(/\/$/, "")}/api/v1/party/ws/${encodeURIComponent(roomCode)}`;
   }
   if (typeof window !== "undefined") {
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    return `${proto}//${window.location.hostname}:8001/api/v1/party/ws/${encodeURIComponent(roomCode)}`;
+    const host = window.location.hostname;
+    if (host === "localhost" || host === "127.0.0.1") {
+      return `ws://${host}:8001/api/v1/party/ws/${encodeURIComponent(roomCode)}`;
+    }
+    return null;
   }
   return `ws://127.0.0.1:8001/api/v1/party/ws/${encodeURIComponent(roomCode)}`;
 }
@@ -134,83 +137,103 @@ export default function WatchPartyPanel({
   const wsOpenRef = useRef<boolean>(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [myMemberId, setMyMemberId] = useState<string>("");
   const onRemoteSyncRef = useRef(onRemoteSyncState);
   const onRemoteEpisodeRef = useRef(onRemoteEpisodeChange);
+  const isTvRef = useRef(isTv);
+  const currentSeasonRef = useRef(currentSeason);
+  const currentEpisodeRef = useRef(currentEpisode);
+  const countdownTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
   onRemoteSyncRef.current = onRemoteSyncState;
   onRemoteEpisodeRef.current = onRemoteEpisodeChange;
+  isTvRef.current = isTv;
+  currentSeasonRef.current = currentSeason;
+  currentEpisodeRef.current = currentEpisode;
 
+  useEffect(() => {
+    return () => {
+      countdownTimersRef.current.forEach(clearTimeout);
+      countdownTimersRef.current = [];
+    };
+  }, []);
+
+  const effectiveMemberId = room?.viewer_member_id || myMemberId;
   const isHost = useMemo(() => {
-    return Boolean(room && room.host_client_id === clientId);
-  }, [room, clientId]);
+    return Boolean(
+      room &&
+        (room.is_host ||
+          (effectiveMemberId && room.host_member_id && effectiveMemberId === room.host_member_id))
+    );
+  }, [room, effectiveMemberId]);
 
-  const applyRoomUpdate = useCallback(
-    (full: WatchPartyRoom, isInitialJoin: boolean) => {
-      const prevRev = lastRevisionRef.current;
-      const prevSnapshot = lastPlaybackSnapshotRef.current;
-      lastRevisionRef.current = full.revision;
-      setRoom(full);
-      setDisplaySeconds(full.estimated_position_seconds || 0);
+  const applyRoomUpdate = useCallback((full: WatchPartyRoom, isInitialJoin: boolean) => {
+    const prevRev = lastRevisionRef.current;
+    const prevSnapshot = lastPlaybackSnapshotRef.current;
+    lastRevisionRef.current = full.revision;
+    if (full.viewer_member_id) {
+      setMyMemberId(full.viewer_member_id);
+    }
+    setRoom(full);
+    setDisplaySeconds(full.estimated_position_seconds || 0);
 
-      const playbackChanged =
-        isInitialJoin ||
-        full.playback_updated_at !== prevSnapshot.timestamp ||
-        full.is_playing !== prevSnapshot.isPlaying;
+    const playbackChanged =
+      isInitialJoin ||
+      full.playback_updated_at !== prevSnapshot.timestamp ||
+      full.is_playing !== prevSnapshot.isPlaying;
 
-      if (playbackChanged) {
-        lastPlaybackSnapshotRef.current = {
+    if (playbackChanged) {
+      lastPlaybackSnapshotRef.current = {
+        isPlaying: full.is_playing,
+        timestamp: full.playback_updated_at,
+      };
+    }
+
+    if (isInitialJoin) {
+      // Jump newly joined viewer directly to the room's live playback state/timestamp
+      if (!full.is_playing || (full.estimated_position_seconds || 0) > 3) {
+        suppressLocalCueUntilRef.current = Date.now() + 2500;
+        onRemoteSyncRef.current?.({
+          seconds: full.estimated_position_seconds || 0,
           isPlaying: full.is_playing,
-          timestamp: full.playback_updated_at,
-        };
+          hostName: full.host_name,
+          forceSeek: true,
+        });
+      }
+      (full.reactions || []).forEach((r) => seenReactionIdsRef.current.add(r.id));
+      return;
+    }
+
+    if (full.revision > prevRev) {
+      if (isTvRef.current && (full.season !== currentSeasonRef.current || full.episode !== currentEpisodeRef.current)) {
+        onRemoteEpisodeRef.current?.(full.season, full.episode);
+      }
+      if (playbackChanged) {
+        suppressLocalCueUntilRef.current = Date.now() + 2500;
+        onRemoteSyncRef.current?.({
+          seconds: full.estimated_position_seconds || 0,
+          isPlaying: full.is_playing,
+          hostName: full.host_name,
+          forceSeek: true,
+        });
       }
 
-      if (isInitialJoin) {
-        // Jump newly joined viewer directly to the room's live playback state/timestamp
-        if (!full.is_playing || (full.estimated_position_seconds || 0) > 3) {
-          suppressLocalCueUntilRef.current = Date.now() + 2500;
-          onRemoteSyncRef.current?.({
-            seconds: full.estimated_position_seconds || 0,
-            isPlaying: full.is_playing,
-            hostName: full.host_name,
-            forceSeek: true,
-          });
-        }
-        (full.reactions || []).forEach((r) => seenReactionIdsRef.current.add(r.id));
-        return;
+      const freshReactions = (full.reactions || []).filter(
+        (r) => !seenReactionIdsRef.current.has(r.id)
+      );
+      if (freshReactions.length > 0) {
+        freshReactions.forEach((r) => seenReactionIdsRef.current.add(r.id));
+        setFloatingReactions((prev) => [
+          ...prev.slice(-10),
+          ...freshReactions.map((r) => ({
+            id: r.id,
+            emoji: r.emoji,
+            sender: r.sender,
+            x: 12 + Math.floor(Math.random() * 72),
+          })),
+        ]);
       }
-
-      if (full.revision > prevRev) {
-        if (isTv && (full.season !== currentSeason || full.episode !== currentEpisode)) {
-          onRemoteEpisodeRef.current?.(full.season, full.episode);
-        }
-        if (playbackChanged) {
-          suppressLocalCueUntilRef.current = Date.now() + 2500;
-          onRemoteSyncRef.current?.({
-            seconds: full.estimated_position_seconds || 0,
-            isPlaying: full.is_playing,
-            hostName: full.host_name,
-            forceSeek: true,
-          });
-        }
-
-        const freshReactions = (full.reactions || []).filter(
-          (r) => !seenReactionIdsRef.current.has(r.id)
-        );
-        if (freshReactions.length > 0) {
-          freshReactions.forEach((r) => seenReactionIdsRef.current.add(r.id));
-          setFloatingReactions((prev) => [
-            ...prev.slice(-10),
-            ...freshReactions.map((r) => ({
-              id: r.id,
-              emoji: r.emoji,
-              sender: r.sender,
-              x: 12 + Math.floor(Math.random() * 72),
-            })),
-          ]);
-        }
-      }
-    },
-    [isTv, currentSeason, currentEpisode]
-  );
+    }
+  }, []);
 
   // Instant multi-layer sync: FastAPI WebSocket push + BroadcastChannel (0ms tabs) + adaptive HTTP poll fallback
   useEffect(() => {
@@ -255,8 +278,10 @@ export default function WatchPartyPanel({
 
     const connectWebSocket = () => {
       if (!active || typeof window === "undefined" || !("WebSocket" in window)) return;
+      const wsUrl = buildPartyWsUrl(roomCode);
+      if (!wsUrl) return;
       try {
-        const ws = new WebSocket(buildPartyWsUrl(roomCode));
+        const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
 
         ws.onopen = () => {
@@ -504,11 +529,14 @@ export default function WatchPartyPanel({
       });
 
       if (event === "countdown") {
+        countdownTimersRef.current.forEach(clearTimeout);
         setCountdownText("3");
-        setTimeout(() => setCountdownText("2"), 700);
-        setTimeout(() => setCountdownText("1"), 1400);
-        setTimeout(() => setCountdownText("PLAY!"), 2100);
-        setTimeout(() => setCountdownText(null), 3000);
+        countdownTimersRef.current = [
+          setTimeout(() => setCountdownText("2"), 700),
+          setTimeout(() => setCountdownText("1"), 1400),
+          setTimeout(() => setCountdownText("PLAY!"), 2100),
+          setTimeout(() => setCountdownText(null), 3000),
+        ];
       }
     } catch {
       triggerToast("Sync update failed", "error");
@@ -796,9 +824,9 @@ export default function WatchPartyPanel({
             {room && room.participants.length > 0 && (
               <div className="px-3.5 py-2 border-b border-white/[0.06] flex items-center gap-1.5 overflow-x-auto no-scrollbar">
                 <Users className="w-3.5 h-3.5 text-[#39AEA9] shrink-0" />
-                {room.participants.map((p) => (
+                {room.participants.map((p, idx) => (
                   <span
-                    key={p.client_id}
+                    key={`${p.member_id || p.name}-${idx}`}
                     className={`px-2 py-0.5 rounded-full text-[10px] font-medium whitespace-nowrap border ${
                       p.is_host
                         ? "bg-amber-400/15 border-amber-400/30 text-amber-300"
@@ -806,7 +834,7 @@ export default function WatchPartyPanel({
                     }`}
                   >
                     {p.name}
-                    {p.client_id === clientId ? " (You)" : ""}
+                    {effectiveMemberId && p.member_id === effectiveMemberId ? " (You)" : ""}
                   </span>
                 ))}
               </div>
@@ -826,7 +854,7 @@ export default function WatchPartyPanel({
                   <div
                     key={msg.id}
                     className={`flex flex-col ${
-                      msg.client_id === clientId ? "items-end" : "items-start"
+                      effectiveMemberId && msg.member_id === effectiveMemberId ? "items-end" : "items-start"
                     }`}
                   >
                     <span className="text-[10px] font-mono text-neutral-500 px-1 mb-0.5">
@@ -834,7 +862,7 @@ export default function WatchPartyPanel({
                     </span>
                     <div
                       className={`max-w-[85%] px-3 py-1.5 rounded-2xl text-xs leading-relaxed ${
-                        msg.client_id === clientId
+                        effectiveMemberId && msg.member_id === effectiveMemberId
                           ? "bg-[#39AEA9]/20 border border-[#39AEA9]/35 text-white"
                           : "bg-white/[0.06] border border-white/[0.09] text-neutral-200"
                       }`}

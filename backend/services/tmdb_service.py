@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from typing import Dict, Any, List, Optional
 import httpx
 from config import settings
@@ -216,6 +217,13 @@ MOCK_TV = {
     }
 }
 
+_API_KEY_PARAM_RE = re.compile(r"([?&]api_key=)[^&\s'\")]+", re.IGNORECASE)
+
+
+def _sanitize_error(err: Exception) -> str:
+    return _API_KEY_PARAM_RE.sub(r"\1REDACTED", repr(err))
+
+
 class TMDBClient:
     def __init__(self):
         self.api_key = settings.TMDB_API_KEY
@@ -277,28 +285,30 @@ class TMDBClient:
                 response = await client.get(url, params=request_params)
                 response.raise_for_status()
                 data = response.json()
+                is_empty_results = isinstance(data, dict) and data.get("results") == []
+                ttl = 300 if is_empty_results else 86400
                 try:
-                    await redis_cache.set(cache_key, data, expire_seconds=86400)
+                    await redis_cache.set(cache_key, data, expire_seconds=ttl)
                 except Exception:
                     pass
                 return data
             except httpx.HTTPStatusError as e:
                 # Do not retry on client errors (4xx) except 429 Too Many Requests
                 if e.response.status_code < 500 and e.response.status_code != 429:
-                    logger.warning(f"TMDB request client error {e.response.status_code} for {endpoint}: {e}")
+                    logger.warning(f"TMDB request client error {e.response.status_code} for {endpoint}: {_sanitize_error(e)}")
                     raise e
                 if attempt <= len(backoffs):
-                    logger.warning(f"TMDB request retry ({attempt}) for {endpoint}. Error: {repr(e)}")
+                    logger.warning(f"TMDB request retry ({attempt}) for {endpoint}. Error: {_sanitize_error(e)}")
                     await asyncio.sleep(delay)
                 else:
-                    logger.error(f"TMDB request failed for {endpoint}. Error: {repr(e)}")
+                    logger.error(f"TMDB request failed for {endpoint}. Error: {_sanitize_error(e)}")
                     raise e
             except Exception as e:
                 if attempt <= len(backoffs):
-                    logger.warning(f"TMDB request retry ({attempt}) for {endpoint}. Error: {repr(e)}")
+                    logger.warning(f"TMDB request retry ({attempt}) for {endpoint}. Error: {_sanitize_error(e)}")
                     await asyncio.sleep(delay)
                 else:
-                    logger.error(f"TMDB request failed for {endpoint}. Error: {repr(e)}")
+                    logger.error(f"TMDB request failed for {endpoint}. Error: {_sanitize_error(e)}")
                     raise e
         return {}
 
@@ -428,8 +438,12 @@ class TMDBClient:
             return results
 
     async def get_recommendations(self, media_type: str, tmdb_id: str) -> List[Dict[str, Any]]:
+        clean_type = media_type if media_type in ("movie", "tv") else "movie"
+        clean_id = str(tmdb_id).strip()
+        if not clean_id.isdigit() or len(clean_id) > 12:
+            return []
         try:
-            res = await self.get_request(f"/{media_type}/{tmdb_id}/recommendations")
+            res = await self.get_request(f"/{clean_type}/{clean_id}/recommendations")
             return res.get("results", [])
         except Exception:
             # Return remaining items in mock database

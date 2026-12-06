@@ -4,10 +4,18 @@ export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
 
 const BACKEND_URL = (
-  process.env.NEXT_PUBLIC_API_BASE_URL ||
   process.env.BACKEND_URL ||
+  process.env.NEXT_PUBLIC_API_BASE_URL ||
   'http://127.0.0.1:8001'
 ).replace(/\/+$/, '');
+
+function isSafeProxyPath(pathname: string): boolean {
+  if (!pathname.startsWith('/api/v1/')) return false;
+  if (pathname.includes('..') || pathname.includes('\\') || /%2e|%5c/i.test(pathname)) {
+    return false;
+  }
+  return true;
+}
 
 function buildForwardHeaders(req: NextRequest, hasBody: boolean = false): Record<string, string> {
   const headers: Record<string, string> = {};
@@ -28,14 +36,9 @@ function buildForwardHeaders(req: NextRequest, hasBody: boolean = false): Record
   const cookie = req.headers.get('cookie');
   if (cookie) headers['Cookie'] = cookie;
 
-  // Forward only platform-verified client IP, never arbitrary client-spoofable X-Forwarded-For
   const vercelIp = req.headers.get('x-vercel-forwarded-for');
   if (vercelIp) {
     headers['x-vercel-forwarded-for'] = vercelIp;
-  }
-  const realIp = (req as any).ip;
-  if (realIp) {
-    headers['X-Real-IP'] = String(realIp);
   }
 
   return headers;
@@ -71,7 +74,7 @@ function createProxiedResponse(res: Response, data: any, status: number) {
 const TMDB_API_KEY = process.env.TMDB_API_KEY || '';
 
 const SAFE_TMDB_PATH_REGEX =
-  /^\/(trending\/(all|movie|tv)\/(day|week)|(movie|tv)\/(popular|top_rated|now_playing)|discover\/(movie|tv)|search\/(multi|movie|tv|person)|(movie|tv)\/\d+(\/recommendations|\/similar|\/season\/\d+)?)$/;
+  /^\/(trending(\/(all|movie|tv)(\/(day|week))?)?|popular|(movie|tv)\/(popular|top_rated|now_playing)|top_rated|search(\/(multi|movie|tv|person))?|discover\/(movie|tv)|(movie|tv)\/\d+(\/recommendations|\/similar|\/season\/\d+)?)$/;
 
 let _EDGE_FEED_CACHE: { data: any; timestamp: number } | null = null;
 
@@ -131,23 +134,57 @@ async function buildDirectHomeFeed() {
 async function fetchFromTmdbDirect(pathname: string, searchParams: URLSearchParams) {
   if (!TMDB_API_KEY) return null;
   try {
-    if (pathname.includes('/tmdb/home_feed')) {
+    if (pathname === '/api/v1/tmdb/home_feed') {
       return await buildDirectHomeFeed();
     }
 
-    const tmdbPrefixIndex = pathname.indexOf('/tmdb/');
-    if (tmdbPrefixIndex === -1) return null;
-    const tmdbSubPath = pathname.slice(tmdbPrefixIndex + 5);
+    if (!pathname.startsWith('/api/v1/tmdb/')) return null;
+    let tmdbSubPath = pathname.slice('/api/v1/tmdb'.length);
     if (!SAFE_TMDB_PATH_REGEX.test(tmdbSubPath)) {
       return null;
     }
 
-    const url = new URL(`https://api.themoviedb.org/3${tmdbSubPath}`);
+    const forwardParams = new URLSearchParams();
     searchParams.forEach((val, key) => {
       if (key !== 'api_key') {
-        url.searchParams.set(key, val);
+        forwardParams.set(key, val);
       }
     });
+
+    // Map NightCast backend convenience endpoints to official TMDB v3 paths
+    let returnResultsArray = false;
+    if (tmdbSubPath === '/popular') {
+      const mtype = searchParams.get('media_type') === 'tv' ? 'tv' : 'movie';
+      tmdbSubPath = `/${mtype}/popular`;
+      forwardParams.delete('media_type');
+      returnResultsArray = true;
+    } else if (tmdbSubPath === '/top_rated') {
+      const mtype = searchParams.get('media_type') === 'tv' ? 'tv' : 'movie';
+      tmdbSubPath = `/${mtype}/top_rated`;
+      forwardParams.delete('media_type');
+      returnResultsArray = true;
+    } else if (tmdbSubPath === '/trending') {
+      const mtype = ['movie', 'tv', 'all'].includes(searchParams.get('media_type') || '')
+        ? searchParams.get('media_type')
+        : 'all';
+      const win = searchParams.get('time_window') === 'week' ? 'week' : 'day';
+      tmdbSubPath = `/trending/${mtype}/${win}`;
+      forwardParams.delete('media_type');
+      forwardParams.delete('time_window');
+      returnResultsArray = true;
+    } else if (tmdbSubPath === '/search') {
+      const mtype = ['movie', 'tv', 'person', 'multi'].includes(searchParams.get('media_type') || '')
+        ? searchParams.get('media_type')
+        : 'multi';
+      tmdbSubPath = `/search/${mtype}`;
+      forwardParams.delete('media_type');
+      returnResultsArray = true;
+    } else if (/^\/(movie|tv)\/\d+$/.test(tmdbSubPath)) {
+      forwardParams.set('append_to_response', 'credits,videos');
+    }
+
+    const url = new URL(`https://api.themoviedb.org/3${tmdbSubPath}`);
+    forwardParams.forEach((val, key) => url.searchParams.set(key, val));
     url.searchParams.set('api_key', TMDB_API_KEY);
 
     const tmdbRes = await fetch(url.toString(), {
@@ -156,7 +193,11 @@ async function fetchFromTmdbDirect(pathname: string, searchParams: URLSearchPara
       signal: AbortSignal.timeout(8000),
     });
     if (!tmdbRes.ok) return null;
-    return await tmdbRes.json();
+    const json = await tmdbRes.json();
+    if (returnResultsArray && json && Array.isArray(json.results)) {
+      return json.results;
+    }
+    return json;
   } catch (err) {
     console.warn('Direct TMDB fallback failed:', err);
     return null;
@@ -165,9 +206,12 @@ async function fetchFromTmdbDirect(pathname: string, searchParams: URLSearchPara
 
 export async function GET(req: NextRequest) {
   const pathname = req.nextUrl.pathname;
+  if (!isSafeProxyPath(pathname)) {
+    return NextResponse.json({ detail: 'Invalid API path' }, { status: 400 });
+  }
   const search = req.nextUrl.search;
-  const isTmdbRoute = pathname.includes('/tmdb/');
-  const isAiRoute = pathname.includes('/ai/');
+  const isTmdbRoute = pathname.startsWith('/api/v1/tmdb/');
+  const isAiRoute = pathname.startsWith('/api/v1/ai/');
 
   try {
     const backendUrl = `${BACKEND_URL}${pathname}${search}`;
@@ -208,13 +252,16 @@ export async function GET(req: NextRequest) {
     }
 
     console.error('Proxy GET error:', err);
-    return NextResponse.json({ detail: err?.message || 'Proxy GET failed', results: [] }, { status: 502 });
+    return NextResponse.json({ detail: 'Backend service unavailable', results: [] }, { status: 502 });
   }
 }
 
 async function forwardWithBody(req: NextRequest, method: 'POST' | 'PUT' | 'PATCH') {
   try {
     const pathname = req.nextUrl.pathname;
+    if (!isSafeProxyPath(pathname)) {
+      return NextResponse.json({ detail: 'Invalid API path' }, { status: 400 });
+    }
     const search = req.nextUrl.search;
     const rawBody = await req.text();
     const backendUrl = `${BACKEND_URL}${pathname}${search}`;
@@ -235,7 +282,7 @@ async function forwardWithBody(req: NextRequest, method: 'POST' | 'PUT' | 'PATCH
     return createProxiedResponse(res, data, res.status);
   } catch (err: any) {
     console.error(`Proxy ${method} error:`, err);
-    return NextResponse.json({ detail: err?.message || `Proxy ${method} failed`, status: 'error' }, { status: 502 });
+    return NextResponse.json({ detail: 'Backend service unavailable', status: 'error' }, { status: 502 });
   }
 }
 
@@ -254,6 +301,9 @@ export async function PATCH(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   try {
     const pathname = req.nextUrl.pathname;
+    if (!isSafeProxyPath(pathname)) {
+      return NextResponse.json({ detail: 'Invalid API path' }, { status: 400 });
+    }
     const search = req.nextUrl.search;
     const backendUrl = `${BACKEND_URL}${pathname}${search}`;
     const res = await fetch(backendUrl, {
@@ -270,6 +320,6 @@ export async function DELETE(req: NextRequest) {
     return createProxiedResponse(res, data, res.status);
   } catch (err: any) {
     console.error('Proxy DELETE error:', err);
-    return NextResponse.json({ detail: err?.message || 'Proxy DELETE failed', status: 'error' }, { status: 502 });
+    return NextResponse.json({ detail: 'Backend service unavailable', status: 'error' }, { status: 502 });
   }
 }

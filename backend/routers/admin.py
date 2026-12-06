@@ -2,7 +2,7 @@ import logging
 from collections import deque
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, selectinload
 
 from database import get_db, is_sqlite
 from services.redis_service import redis_cache
@@ -56,18 +56,13 @@ def get_users_list(
 ):
     users = (
         db.query(models.User)
-        .options(joinedload(models.User.profiles))
+        .options(selectinload(models.User.profiles))
         .order_by(models.User.created_at.desc())
         .offset(skip)
         .limit(limit)
         .all()
     )
-    seen = set()
-    unique_users = []
-    for u in users:
-        if u.id not in seen:
-            seen.add(u.id)
-            unique_users.append(u)
+    unique_users = users
 
     results = []
     for u in unique_users:

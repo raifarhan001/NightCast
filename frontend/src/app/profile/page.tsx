@@ -436,7 +436,7 @@ function ProfilePageContent() {
                 <User className="w-5 h-5 text-[#A4C8E1]" />
                 <h3 className="text-base font-bold text-[#F0F0F0]">Streaming Profiles</h3>
               </div>
-              {profiles.length < 4 && !showCreateForm && (
+              {profiles.length < 5 && !showCreateForm && (
                 <button
                   type="button"
                   onClick={() => setShowCreateForm(true)}
@@ -461,6 +461,7 @@ function ProfilePageContent() {
                 )}
                 <input
                   type="text"
+                  aria-label="New Profile Name"
                   placeholder="Profile Name"
                   required
                   maxLength={32}

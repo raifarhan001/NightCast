@@ -47,19 +47,6 @@ const GENRE_MAP: Record<number, string> = {
   10765: "sci-fi & fantasy",
 };
 
-function formatReleaseDate(rawDate?: string): string {
-  if (!rawDate) return "Coming Soon";
-  try {
-    const d = new Date(rawDate);
-    if (isNaN(d.getTime())) return "Coming Soon";
-    const month = d.toLocaleString("en-US", { month: "short" });
-    const day = d.getDate();
-    return `${month}, ${day}`;
-  } catch {
-    return "Coming Soon";
-  }
-}
-
 function HeroCarousel({ items = [] }: HeroCarouselProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const prefersReducedMotion = useReducedMotion();
@@ -117,15 +104,18 @@ function HeroCarousel({ items = [] }: HeroCarouselProps) {
   // Load saved favorites & watchlist from profile-scoped storage and listen for updates
   useEffect(() => {
     if (typeof window === "undefined") return;
+    const favStorageKey = `nightcast_favorites_${activeProfileId || "guest"}`;
     const refreshStates = () => {
       try {
-        const storedFavs = localStorage.getItem("nightcast_favorites");
-        if (storedFavs) setFavorites(JSON.parse(storedFavs));
+        const storedFavs = localStorage.getItem(favStorageKey) || (!activeProfileId ? localStorage.getItem("nightcast_favorites") : null);
+        const parsedFavs: Record<string | number, boolean> = storedFavs ? JSON.parse(storedFavs) : {};
         const map = readWatchlistMap(activeProfileId);
         const boolMap: Record<string | number, boolean> = {};
         for (const k of Object.keys(map)) {
           boolMap[k] = true;
+          parsedFavs[k] = true;
         }
+        setFavorites(parsedFavs);
         setWatchlist(boolMap);
       } catch {}
     };
@@ -134,9 +124,14 @@ function HeroCarousel({ items = [] }: HeroCarouselProps) {
     const handleWatchlistSync = (e: Event) => {
       const customEvent = e as CustomEvent<{ id: string | number; added: boolean }>;
       if (customEvent.detail?.id !== undefined) {
+        const { id: targetId, added } = customEvent.detail;
         setWatchlist((prev) => ({
           ...prev,
-          [customEvent.detail.id]: customEvent.detail.added,
+          [targetId]: added,
+        }));
+        setFavorites((prev) => ({
+          ...prev,
+          [targetId]: added,
         }));
       } else {
         refreshStates();
@@ -194,16 +189,60 @@ function HeroCarousel({ items = [] }: HeroCarouselProps) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isTrailerOpen]);
 
-  const toggleFavorite = (id: string | number) => {
+  const toggleFavorite = (itemToToggle: MediaItem) => {
+    const cleanId = String(itemToToggle.id);
+    const updated = !(favorites[itemToToggle.id] || favorites[cleanId] || watchlist[itemToToggle.id] || watchlist[cleanId]);
+    const itemTitle = itemToToggle.title || itemToToggle.name || "Untitled";
+    const itemType = (itemToToggle.media_type === "tv" || itemToToggle.first_air_date ? "tv" : "movie") as "movie" | "tv";
+    const favStorageKey = `nightcast_favorites_${activeProfileId || "guest"}`;
+
     setFavorites((prev) => {
-      const updated = !prev[id];
-      const nextMap = { ...prev, [id]: updated };
+      const nextMap = { ...prev, [itemToToggle.id]: updated, [cleanId]: updated };
       try {
-        localStorage.setItem("nightcast_favorites", JSON.stringify(nextMap));
+        localStorage.setItem(favStorageKey, JSON.stringify(nextMap));
       } catch {}
-      triggerToast(updated ? "Added to Favorites" : "Removed from Favorites", "success");
       return nextMap;
     });
+
+    if (updated) {
+      upsertLocalWatchlistItem(
+        {
+          id: cleanId,
+          media_type: itemType,
+          title: itemTitle,
+          poster_path: itemToToggle.poster_path || null,
+          backdrop_path: itemToToggle.backdrop_path || null,
+          vote_average: itemToToggle.vote_average || 0,
+          release_date: itemToToggle.release_date || itemToToggle.first_air_date,
+        },
+        activeProfileId
+      );
+    } else {
+      removeLocalWatchlistItem(cleanId, activeProfileId);
+    }
+
+    const activeProfile = useUserStore.getState().activeProfile;
+    if (activeProfile && itemToToggle.id) {
+      if (updated) {
+        apiFetch("/api/v1/user/favorites", {
+          method: "POST",
+          headers: { "X-Profile-ID": activeProfile.id },
+          body: JSON.stringify({
+            media_id: cleanId,
+            media_type: itemType,
+            title: itemTitle,
+            poster_path: itemToToggle.poster_path || "",
+          }),
+        }).catch((err) => console.error("Failed to sync favorite to backend:", err));
+      } else {
+        apiFetch(`/api/v1/user/favorites/${cleanId}?media_type=${itemType}`, {
+          method: "DELETE",
+          headers: { "X-Profile-ID": activeProfile.id },
+        }).catch((err) => console.error("Failed to delete favorite from backend:", err));
+      }
+    }
+
+    triggerToast(updated ? `Added "${itemTitle}" to Favorites` : "Removed from Favorites", "success");
   };
 
   const toggleWatchlist = (itemToToggle: MediaItem) => {
@@ -305,7 +344,7 @@ function HeroCarousel({ items = [] }: HeroCarouselProps) {
 
   return (
     <div
-      className="group/hero relative w-full h-screen max-h-screen h-[100dvh] max-h-[100dvh] overflow-hidden bg-transparent select-none flex flex-col justify-between pt-20 sm:pt-20 md:pt-24 pb-24 sm:pb-24 md:pb-8 px-4 sm:px-8 md:px-12 lg:px-16"
+      className="group/hero relative w-full h-[100dvh] max-h-[100dvh] overflow-hidden bg-transparent select-none flex flex-col justify-between pt-20 sm:pt-20 md:pt-24 pb-24 sm:pb-24 md:pb-8 px-4 sm:px-8 md:px-12 lg:px-16"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
     >
@@ -347,6 +386,7 @@ function HeroCarousel({ items = [] }: HeroCarouselProps) {
               src={backdropUrl}
               alt={`${title} backdrop cinematic artwork`}
               fill
+              sizes="100vw"
               className="object-cover object-right-top lg:object-center opacity-90 brightness-[0.88]"
               priority
               placeholder="blur"
@@ -490,9 +530,9 @@ function HeroCarousel({ items = [] }: HeroCarouselProps) {
       </div>
 
       {/* Bottom Controls Row: Thumbnails on Left, Quick Actions on Right */}
-      <div className="relative z-30 w-full flex items-end justify-between gap-4 shrink-0 pointer-events-none pb-1 sm:pb-2">
+      <div className="relative z-30 w-full flex items-end justify-between gap-2 sm:gap-4 shrink-0 pointer-events-none pb-1 sm:pb-2">
         {/* Bottom-Left Horizontal Mini Thumbnails */}
-        <div className="flex items-start gap-2 sm:gap-2.5 pointer-events-auto">
+        <div className="flex items-start gap-1.5 sm:gap-2.5 pointer-events-auto min-w-0">
           {displayItems.map((m, idx) => {
             const isActive = idx === currentIndex;
             const thumbImg = m.backdrop_path
@@ -506,12 +546,16 @@ function HeroCarousel({ items = [] }: HeroCarouselProps) {
                 aria-label={`Select slide ${idx + 1}: ${m.title || m.name}`}
                 data-tv-card="true"
                 className={`flex flex-col items-center group cursor-pointer transition-all duration-300 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-                  idx >= 4 ? "hidden md:flex" : "flex"
+                  idx >= 4
+                    ? "hidden md:flex"
+                    : idx === 3
+                    ? "hidden min-[430px]:flex"
+                    : "flex"
                 }`}
               >
                 {/* 16:9 Landscape Thumbnail Card */}
                 <div
-                  className={`relative w-16 sm:w-20 md:w-24 aspect-[16/9] rounded-lg overflow-hidden bg-black/60 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  className={`relative w-14 sm:w-20 md:w-24 aspect-[16/9] rounded-lg overflow-hidden bg-black/60 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     isActive
                       ? "scale-105 opacity-100 shadow-[0_4px_24px_rgba(57,174,169,0.45)]"
                       : "opacity-45 group-hover:opacity-90 group-hover:scale-102 border border-white/15 group-hover:border-white/35"
@@ -551,7 +595,7 @@ function HeroCarousel({ items = [] }: HeroCarouselProps) {
         </div>
 
         {/* Bottom-Right Unified Obsidian Glass Quick Action Capsule */}
-        <div className="flex items-center gap-1 p-1 sm:p-1.5 rounded-full obsidian-glass pointer-events-auto shrink-0">
+        <div className="flex items-center gap-0.5 sm:gap-1 p-1 sm:p-1.5 rounded-full obsidian-glass pointer-events-auto shrink-0">
           {displayItems.length > 1 && (
             <button
               type="button"
@@ -559,7 +603,7 @@ function HeroCarousel({ items = [] }: HeroCarouselProps) {
               aria-pressed={userPausedAuto}
               aria-label={userPausedAuto ? "Resume hero slideshow" : "Pause hero slideshow"}
               title={userPausedAuto ? "Resume slideshow" : "Pause slideshow"}
-              className="w-10 h-10 sm:w-9 sm:h-9 rounded-full flex items-center justify-center hover:bg-white/[0.12] text-[#F0F0F0]/85 hover:text-white transition cursor-pointer"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center hover:bg-white/[0.12] text-[#F0F0F0]/85 hover:text-white transition cursor-pointer"
             >
               {userPausedAuto ? <Play className="w-3.5 h-3.5 fill-current" /> : <Pause className="w-3.5 h-3.5" />}
             </button>
@@ -567,9 +611,9 @@ function HeroCarousel({ items = [] }: HeroCarouselProps) {
           {/* Heart / Favorite Button */}
           <button
             type="button"
-            onClick={() => toggleFavorite(activeItem.id)}
+            onClick={() => toggleFavorite(activeItem)}
             aria-pressed={Boolean(favorites[activeItem.id])}
-            className={`w-10 h-10 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.9] cursor-pointer ${
+            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.9] cursor-pointer ${
               favorites[activeItem.id]
                 ? "bg-rose-500/25 text-rose-400 shadow-[0_0_14px_rgba(244,63,94,0.4)]"
                 : "hover:bg-white/[0.12] text-[#F0F0F0]/80 hover:text-white"
@@ -589,7 +633,7 @@ function HeroCarousel({ items = [] }: HeroCarouselProps) {
             type="button"
             onClick={() => toggleWatchlist(activeItem)}
             aria-pressed={Boolean(watchlist[activeItem.id])}
-            className={`w-10 h-10 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.9] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9] ${
+            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.9] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9] ${
               watchlist[activeItem.id]
                 ? "bg-[#39AEA9]/25 text-[#39AEA9] shadow-[0_0_14px_rgba(57,174,169,0.4)]"
                 : "hover:bg-white/[0.12] text-[#F0F0F0]/80 hover:text-white"
@@ -608,7 +652,7 @@ function HeroCarousel({ items = [] }: HeroCarouselProps) {
           <Link
             href={`/ai/order?type=${type}&id=${activeItem.id}`}
             prefetch={false}
-            className="h-10 sm:h-9 px-3 rounded-full hover:bg-amber-400/15 text-amber-300 hover:text-white flex items-center gap-1.5 text-xs font-semibold transition-all duration-200 active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+            className="h-8 w-8 sm:w-auto sm:h-9 sm:px-3 rounded-full hover:bg-amber-400/15 text-amber-300 hover:text-white flex items-center justify-center gap-1.5 text-xs font-semibold transition-all duration-200 active:scale-[0.95] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
             title="View Watch Order"
             aria-label={`View ${title} Watch Order`}
           >

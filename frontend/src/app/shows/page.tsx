@@ -6,6 +6,7 @@ import { apiFetch, MediaItem } from "../../lib/api";
 import HeroCarousel from "../../components/home/HeroCarousel";
 import AmbientGlow from "../../components/shared/AmbientGlow";
 import MovieRow from "../../components/shared/MovieRow";
+import DeferredMovieRow from "../../components/shared/DeferredMovieRow";
 import Top10RankedRow from "../../components/home/Top10RankedRow";
 import { HeroSkeleton, MovieRowSkeleton } from "../../components/shared/Skeletons";
 
@@ -49,41 +50,6 @@ function ShowsPageContent() {
   const { data: topRatedShows = [] } = useQuery<MediaItem[]>({
     queryKey: ["shows-page-top-rated"],
     queryFn: () => apiFetch("/api/tmdb/top_rated?media_type=tv"),
-    select: selectTvMedia,
-  });
-
-  // 4. Sci-Fi & Fantasy Series (Genre 10765)
-  const { data: sciFiShows = [] } = useQuery<MediaItem[]>({
-    queryKey: ["shows-page-scifi"],
-    queryFn: () => apiFetch("/api/tmdb/discover/tv?with_genres=10765"),
-    select: selectTvMedia,
-  });
-
-  // 5. Drama Series (Genre 18)
-  const { data: dramaShows = [] } = useQuery<MediaItem[]>({
-    queryKey: ["shows-page-drama"],
-    queryFn: () => apiFetch("/api/tmdb/discover/tv?with_genres=18"),
-    select: selectTvMedia,
-  });
-
-  // 6. Action & Adventure Series (Genre 10759)
-  const { data: actionShows = [] } = useQuery<MediaItem[]>({
-    queryKey: ["shows-page-action"],
-    queryFn: () => apiFetch("/api/tmdb/discover/tv?with_genres=10759"),
-    select: selectTvMedia,
-  });
-
-  // 7. Crime & Mystery Series (Genres 80, 9648)
-  const { data: mysteryShows = [] } = useQuery<MediaItem[]>({
-    queryKey: ["shows-page-mystery"],
-    queryFn: () => apiFetch("/api/tmdb/discover/tv?with_genres=80,9648"),
-    select: selectTvMedia,
-  });
-
-  // 8. Comedy Series (Genre 35)
-  const { data: comedyShows = [] } = useQuery<MediaItem[]>({
-    queryKey: ["shows-page-comedy"],
-    queryFn: () => apiFetch("/api/tmdb/discover/tv?with_genres=35"),
     select: selectTvMedia,
   });
 
@@ -155,34 +121,40 @@ function ShowsPageContent() {
           items={topRatedShows}
         />
 
-        {/* 6. Sci-Fi & Fantasy Series */}
-        <MovieRow
+        {/* Below-the-fold rows — deferred fetch & DOM mounting */}
+        <DeferredMovieRow
           title="Sci-Fi & Fantasy Series"
-          items={sciFiShows}
+          queryKey={["shows-page-scifi"]}
+          endpoint="/api/tmdb/discover/tv?with_genres=10765"
+          mediaType="tv"
         />
 
-        {/* 7. Drama Series */}
-        <MovieRow
+        <DeferredMovieRow
           title="Drama & Emotion"
-          items={dramaShows}
+          queryKey={["shows-page-drama"]}
+          endpoint="/api/tmdb/discover/tv?with_genres=18"
+          mediaType="tv"
         />
 
-        {/* 8. Action & Thrills */}
-        <MovieRow
+        <DeferredMovieRow
           title="Action & Thrills"
-          items={actionShows}
+          queryKey={["shows-page-action"]}
+          endpoint="/api/tmdb/discover/tv?with_genres=10759"
+          mediaType="tv"
         />
 
-        {/* 9. Crime & Mystery */}
-        <MovieRow
+        <DeferredMovieRow
           title="Crime & Mystery"
-          items={mysteryShows}
+          queryKey={["shows-page-mystery"]}
+          endpoint="/api/tmdb/discover/tv?with_genres=80,9648"
+          mediaType="tv"
         />
 
-        {/* 10. Comedy Series */}
-        <MovieRow
+        <DeferredMovieRow
           title="Comedy Series"
-          items={comedyShows}
+          queryKey={["shows-page-comedy"]}
+          endpoint="/api/tmdb/discover/tv?with_genres=35"
+          mediaType="tv"
         />
       </div>
     </div>

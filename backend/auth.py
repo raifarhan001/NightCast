@@ -34,12 +34,20 @@ def get_password_hash(password: str) -> str:
     return bcrypt.hashpw(pwd_bytes, salt).decode("utf-8")
 
 
+_ALLOWED_JWT_ALGORITHMS = {"HS256", "HS384", "HS512"}
+
+
+def _jwt_algorithm() -> str:
+    alg = (settings.JWT_ALGORITHM or "HS256").strip().upper()
+    return alg if alg in _ALLOWED_JWT_ALGORITHMS else "HS256"
+
+
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     to_encode = data.copy()
     now_utc = datetime.now(timezone.utc)
     expire = now_utc + (expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES))
     to_encode.update({"exp": expire, "jti": uuid.uuid4().hex})
-    return jwt.encode(to_encode, settings.effective_jwt_secret, algorithm=settings.JWT_ALGORITHM)
+    return jwt.encode(to_encode, settings.effective_jwt_secret, algorithm=_jwt_algorithm())
 
 
 async def revoke_token(raw_token: Optional[str]) -> None:
@@ -52,7 +60,7 @@ async def revoke_token(raw_token: Optional[str]) -> None:
         payload = jwt.decode(
             token,
             settings.effective_jwt_secret,
-            algorithms=[settings.JWT_ALGORITHM],
+            algorithms=[_jwt_algorithm()],
             options={"verify_exp": False},
         )
         jti = payload.get("jti")
@@ -63,6 +71,29 @@ async def revoke_token(raw_token: Optional[str]) -> None:
             await redis_cache.set(f"revoked:jti:{jti}", "1", expire_seconds=ttl)
     except Exception:
         pass
+
+
+def extract_all_tokens(request: Request) -> list[str]:
+    """Collect both header and cookie tokens so logout revokes every active credential."""
+    tokens: list[str] = []
+    seen: set[str] = set()
+
+    def _push(raw: Optional[str]) -> None:
+        if not raw:
+            return
+        val = unquote(raw).strip()
+        if val.lower().startswith("bearer "):
+            val = val[7:].strip()
+        elif val.lower().startswith("bearer%20"):
+            val = val[9:].strip()
+        if val and val not in seen:
+            seen.add(val)
+            tokens.append(val)
+
+    _push(request.headers.get("Authorization") or request.headers.get("authorization"))
+    _push(request.cookies.get("nightcast_token"))
+    _push(request.cookies.get("access_token"))
+    return tokens
 
 
 def extract_bearer_or_cookie_token(request: Request, header_token: Optional[str] = None) -> Optional[str]:
@@ -97,7 +128,7 @@ async def get_current_user_from_token(token: str, db: Session) -> models.User:
         headers={"WWW-Authenticate": "Bearer"},
     )
     try:
-        payload = jwt.decode(token, settings.effective_jwt_secret, algorithms=[settings.JWT_ALGORITHM])
+        payload = jwt.decode(token, settings.effective_jwt_secret, algorithms=[_jwt_algorithm()])
         email: str = payload.get("sub")
         jti: Optional[str] = payload.get("jti")
         if email is None:

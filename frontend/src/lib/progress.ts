@@ -506,6 +506,39 @@ export interface LocalWatchlistItem {
 }
 
 const WATCHLIST_LEGACY_KEY = 'nightcast_watchlist';
+const watchlistCache = new Map<string, Record<string, LocalWatchlistItem>>();
+const watchlistSubscribers = new Set<() => void>();
+let watchlistListenersAttached = false;
+
+function notifyWatchlistSubscribers() {
+  watchlistSubscribers.forEach((cb) => {
+    try {
+      cb();
+    } catch {}
+  });
+}
+
+function ensureWatchlistListeners() {
+  if (typeof window === 'undefined' || watchlistListenersAttached) return;
+  watchlistListenersAttached = true;
+  window.addEventListener('storage', (e) => {
+    if (!e.key || e.key.startsWith('nightcast_watchlist')) {
+      watchlistCache.clear();
+      notifyWatchlistSubscribers();
+    }
+  });
+  window.addEventListener('nightcast:watchlist-update', () => {
+    notifyWatchlistSubscribers();
+  });
+}
+
+export function subscribeWatchlistUpdates(listener: () => void): () => void {
+  ensureWatchlistListeners();
+  watchlistSubscribers.add(listener);
+  return () => {
+    watchlistSubscribers.delete(listener);
+  };
+}
 
 export function getWatchlistStorageKey(profileId?: string | null): string {
   const eff = getEffectiveProfileId(profileId);
@@ -516,10 +549,15 @@ export function readWatchlistMap(profileId?: string | null): Record<string, Loca
   if (typeof window === 'undefined') return {};
   try {
     const key = getWatchlistStorageKey(profileId);
+    const cached = watchlistCache.get(key);
+    if (cached) return cached;
+
     const raw = localStorage.getItem(key);
     if (raw) {
       const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      const safe = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+      watchlistCache.set(key, safe);
+      return safe;
     }
     // Migrate legacy global key only for guest scope to prevent cross-profile bleed
     if (getEffectiveProfileId(profileId) === 'guest') {
@@ -529,10 +567,12 @@ export function readWatchlistMap(profileId?: string | null): Record<string, Loca
         if (legacyParsed && typeof legacyParsed === 'object' && !Array.isArray(legacyParsed)) {
           localStorage.setItem(key, legacyRaw);
           localStorage.removeItem(WATCHLIST_LEGACY_KEY);
+          watchlistCache.set(key, legacyParsed);
           return legacyParsed;
         }
       }
     }
+    watchlistCache.set(key, {});
   } catch {}
   return {};
 }
@@ -543,7 +583,9 @@ export function writeWatchlistMap(
 ): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(getWatchlistStorageKey(profileId), JSON.stringify(map));
+    const key = getWatchlistStorageKey(profileId);
+    watchlistCache.set(key, map);
+    localStorage.setItem(key, JSON.stringify(map));
   } catch {}
 }
 
@@ -553,15 +595,15 @@ export function upsertLocalWatchlistItem(
 ): void {
   const cleanId = getCleanMediaId(item.media_id || item.id);
   if (!cleanId) return;
-  const map = readWatchlistMap(profileId);
-  map[cleanId] = {
+  const nextMap = { ...readWatchlistMap(profileId) };
+  nextMap[cleanId] = {
     ...item,
     id: cleanId,
     media_id: cleanId,
     media_type: item.media_type === 'tv' ? 'tv' : 'movie',
     title: item.title || 'Untitled',
   };
-  writeWatchlistMap(map, profileId);
+  writeWatchlistMap(nextMap, profileId);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('nightcast:watchlist-update', { detail: { id: cleanId, added: true } }));
   }
@@ -573,11 +615,12 @@ export function removeLocalWatchlistItem(
 ): void {
   const cleanId = getCleanMediaId(id);
   if (!cleanId) return;
-  const map = readWatchlistMap(profileId);
-  if (cleanId in map || String(id) in map) {
-    delete map[cleanId];
-    delete map[String(id)];
-    writeWatchlistMap(map, profileId);
+  const currentMap = readWatchlistMap(profileId);
+  if (cleanId in currentMap || String(id) in currentMap) {
+    const nextMap = { ...currentMap };
+    delete nextMap[cleanId];
+    delete nextMap[String(id)];
+    writeWatchlistMap(nextMap, profileId);
   }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('nightcast:watchlist-update', { detail: { id: cleanId, added: false } }));

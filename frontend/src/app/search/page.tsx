@@ -52,7 +52,9 @@ function SearchPageContent() {
   const [isDebouncing, setIsDebouncing] = useState(false);
   const [selectedType, setSelectedType] = useState<string>(typeParam);
   const [selectedGenre, setSelectedGenre] = useState<string>(genreParam || "");
-  const [sortBy, setSortBy] = useState<string>("popularity");
+  const [sortBy, setSortBy] = useState<string>(
+    sortParam === "vote_average" || sortParam === "release_date" ? sortParam : "popularity"
+  );
   const [aiMoodInfo, setAiMoodInfo] = useState<{ vibe: string; reasoning: string } | null>(null);
 
   useEffect(() => {
@@ -67,6 +69,14 @@ function SearchPageContent() {
   useEffect(() => {
     setSelectedGenre(genreParam || "");
   }, [genreParam]);
+
+  useEffect(() => {
+    if (sortParam === "vote_average" || sortParam === "release_date" || sortParam === "popularity") {
+      setSortBy(sortParam);
+    } else if (!sortParam) {
+      setSortBy("popularity");
+    }
+  }, [sortParam]);
 
   // Debounce search term changes using replace to avoid polluting browser history and causing cursor stutter
   useEffect(() => {
@@ -265,9 +275,11 @@ function SearchPageContent() {
               <div className="flex items-center gap-2 px-3 py-1 bg-white/[0.06] backdrop-blur-md border border-white/[0.12] rounded-full text-xs font-mono text-[#8FA8AD]">
                 <span>Platform: <strong className="text-[#F0F0F0]">{studioNameParam}</strong></span>
                 <button
+                  type="button"
                   onClick={clearAllFilters}
                   className="w-4 h-4 rounded-full bg-[#A4C8E1] hover:bg-white text-[#0B131B] flex items-center justify-center transition-colors cursor-pointer"
                   title="Clear filter"
+                  aria-label="Clear platform filter"
                 >
                   <X className="w-2.5 h-2.5" />
                 </button>
@@ -340,57 +352,33 @@ function SearchPageContent() {
           {/* Capsule Selector & Filters */}
           <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-white/[0.08]">
             <div className="flex items-center gap-1 p-1 bg-[#0B131B]/60 backdrop-blur-xl border border-white/[0.12] rounded-full shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]">
-              <button
-                onClick={() => {
-                  setSelectedType("all");
-                  if (studioParam) {
-                    router.push(`/search?studio=${studioParam}&name=${encodeURIComponent(studioNameParam)}&provider=${providerParam}&network=${networkParam}&company=${companyParam}&type=all`);
-                  } else {
-                    router.push("/search");
-                  }
-                }}
-                className={
-                  selectedType === "all"
-                    ? "px-4 py-1.5 rounded-full text-xs font-sans font-semibold bg-[#F0F0F0]/85 hover:bg-[#F0F0F0] text-[#0B131B] backdrop-blur-md shadow-[0_0_12px_rgba(240,240,240,0.3)] cursor-pointer"
-                    : "px-4 py-1.5 rounded-full text-xs font-sans font-medium text-[#8FA8AD] hover:text-[#F0F0F0] hover:bg-white/[0.08] transition-all cursor-pointer"
-                }
-              >
-                All
-              </button>
-              <button
-                onClick={() => {
-                  setSelectedType("movie");
-                  if (studioParam) {
-                    router.push(`/search?studio=${studioParam}&name=${encodeURIComponent(studioNameParam)}&provider=${providerParam}&network=${networkParam}&company=${companyParam}&type=movie`);
-                  } else {
-                    router.push("/search?type=movie");
-                  }
-                }}
-                className={
-                  selectedType === "movie"
-                    ? "px-4 py-1.5 rounded-full text-xs font-sans font-semibold bg-[#F0F0F0]/85 hover:bg-[#F0F0F0] text-[#0B131B] backdrop-blur-md shadow-[0_0_12px_rgba(240,240,240,0.3)] cursor-pointer"
-                    : "px-4 py-1.5 rounded-full text-xs font-sans font-medium text-[#8FA8AD] hover:text-[#F0F0F0] hover:bg-white/[0.08] transition-all cursor-pointer"
-                }
-              >
-                Movies
-              </button>
-              <button
-                onClick={() => {
-                  setSelectedType("tv");
-                  if (studioParam) {
-                    router.push(`/search?studio=${studioParam}&name=${encodeURIComponent(studioNameParam)}&provider=${providerParam}&network=${networkParam}&company=${companyParam}&type=tv`);
-                  } else {
-                    router.push("/search?type=tv");
-                  }
-                }}
-                className={
-                  selectedType === "tv"
-                    ? "px-4 py-1.5 rounded-full text-xs font-sans font-semibold bg-[#F0F0F0]/85 hover:bg-[#F0F0F0] text-[#0B131B] backdrop-blur-md shadow-[0_0_12px_rgba(240,240,240,0.3)] cursor-pointer"
-                    : "px-4 py-1.5 rounded-full text-xs font-sans font-medium text-[#8FA8AD] hover:text-[#F0F0F0] hover:bg-white/[0.08] transition-all cursor-pointer"
-                }
-              >
-                Series
-              </button>
+              {(["all", "movie", "tv"] as const).map((tabType) => {
+                const label = tabType === "all" ? "All" : tabType === "movie" ? "Movies" : "Series";
+                return (
+                  <button
+                    key={tabType}
+                    type="button"
+                    onClick={() => {
+                      setSelectedType(tabType);
+                      const params = new URLSearchParams(searchParams.toString());
+                      if (tabType === "all") {
+                        params.delete("type");
+                      } else {
+                        params.set("type", tabType);
+                      }
+                      const qs = params.toString();
+                      router.push(`/search${qs ? `?${qs}` : ""}`);
+                    }}
+                    className={
+                      selectedType === tabType
+                        ? "px-4 py-1.5 rounded-full text-xs font-sans font-semibold bg-[#F0F0F0]/85 hover:bg-[#F0F0F0] text-[#0B131B] backdrop-blur-md shadow-[0_0_12px_rgba(240,240,240,0.3)] cursor-pointer"
+                        : "px-4 py-1.5 rounded-full text-xs font-sans font-medium text-[#8FA8AD] hover:text-[#F0F0F0] hover:bg-white/[0.08] transition-all cursor-pointer"
+                    }
+                  >
+                    {label}
+                  </button>
+                );
+              })}
             </div>
 
             <div className="flex flex-wrap items-center gap-3 text-xs">
@@ -398,7 +386,7 @@ function SearchPageContent() {
                 value={selectedGenre}
                 onChange={(e) => handleGenreChange(e.target.value)}
                 aria-label="Filter by genre"
-                className="h-9 px-4 rounded-full bg-[#0B131B]/70 backdrop-blur-xl border border-white/[0.14] text-xs font-sans font-medium text-[#F0F0F0]/90 hover:text-white focus:outline-none focus:border-white/[0.3] cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]"
+                className="h-9 px-4 py-0 leading-none rounded-full bg-[#0B131B]/70 backdrop-blur-xl border border-white/[0.14] text-xs font-sans font-medium text-[#F0F0F0]/90 hover:text-white focus:outline-none focus:border-white/[0.3] cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]"
               >
                 {GENRES.map((g) => (
                   <option key={g.id} value={g.id} className="bg-[#0B131B] text-[#F0F0F0] font-sans">
@@ -409,9 +397,20 @@ function SearchPageContent() {
 
               <select
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value)}
+                onChange={(e) => {
+                  const nextSort = e.target.value;
+                  setSortBy(nextSort);
+                  const params = new URLSearchParams(searchParams.toString());
+                  if (nextSort && nextSort !== "popularity") {
+                    params.set("sort", nextSort);
+                  } else {
+                    params.delete("sort");
+                  }
+                  const qs = params.toString();
+                  router.replace(`/search${qs ? `?${qs}` : ""}`, { scroll: false });
+                }}
                 aria-label="Sort results by"
-                className="h-9 px-4 rounded-full bg-[#0B131B]/70 backdrop-blur-xl border border-white/[0.14] text-xs font-sans font-medium text-[#F0F0F0]/90 hover:text-white focus:outline-none focus:border-white/[0.3] cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]"
+                className="h-9 px-4 py-0 leading-none rounded-full bg-[#0B131B]/70 backdrop-blur-xl border border-white/[0.14] text-xs font-sans font-medium text-[#F0F0F0]/90 hover:text-white focus:outline-none focus:border-white/[0.3] cursor-pointer shadow-[inset_0_1px_1px_rgba(255,255,255,0.08)]"
               >
                 {SORTS.map((s) => (
                   <option key={s.id} value={s.id} className="bg-[#0B131B] text-[#F0F0F0] font-sans">

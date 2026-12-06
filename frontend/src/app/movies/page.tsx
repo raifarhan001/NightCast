@@ -6,6 +6,7 @@ import { apiFetch, MediaItem } from "../../lib/api";
 import HeroCarousel from "../../components/home/HeroCarousel";
 import AmbientGlow from "../../components/shared/AmbientGlow";
 import MovieRow from "../../components/shared/MovieRow";
+import DeferredMovieRow from "../../components/shared/DeferredMovieRow";
 import Top10RankedRow from "../../components/home/Top10RankedRow";
 import { HeroSkeleton, MovieRowSkeleton } from "../../components/shared/Skeletons";
 
@@ -37,55 +38,6 @@ function MoviesPageContent() {
   const { data: topRatedMovies = [] } = useQuery<MediaItem[]>({
     queryKey: ["movies-page-top-rated"],
     queryFn: () => apiFetch("/api/tmdb/top_rated?media_type=movie"),
-    select: selectMovieMedia,
-  });
-
-  // 4. Action Movies (Genre 28)
-  const { data: actionMovies = [] } = useQuery<MediaItem[]>({
-    queryKey: ["movies-page-action"],
-    queryFn: () => apiFetch("/api/tmdb/discover/movie?with_genres=28"),
-    select: selectMovieMedia,
-  });
-
-  // 5. Sci-Fi Movies (Genre 878)
-  const { data: sciFiMovies = [] } = useQuery<MediaItem[]>({
-    queryKey: ["movies-page-scifi"],
-    queryFn: () => apiFetch("/api/tmdb/discover/movie?with_genres=878"),
-    select: selectMovieMedia,
-  });
-
-  // 6. Comedy Movies (Genre 35)
-  const { data: comedyMovies = [] } = useQuery<MediaItem[]>({
-    queryKey: ["movies-page-comedy"],
-    queryFn: () => apiFetch("/api/tmdb/discover/movie?with_genres=35"),
-    select: selectMovieMedia,
-  });
-
-  // 7. Thriller Movies (Genre 53)
-  const { data: thrillerMovies = [] } = useQuery<MediaItem[]>({
-    queryKey: ["movies-page-thriller"],
-    queryFn: () => apiFetch("/api/tmdb/discover/movie?with_genres=53"),
-    select: selectMovieMedia,
-  });
-
-  // 8. Horror Movies (Genre 27)
-  const { data: horrorMovies = [] } = useQuery<MediaItem[]>({
-    queryKey: ["movies-page-horror"],
-    queryFn: () => apiFetch("/api/tmdb/discover/movie?with_genres=27"),
-    select: selectMovieMedia,
-  });
-
-  // 9. Romance Movies (Genre 10749)
-  const { data: romanceMovies = [] } = useQuery<MediaItem[]>({
-    queryKey: ["movies-page-romance"],
-    queryFn: () => apiFetch("/api/tmdb/discover/movie?with_genres=10749"),
-    select: selectMovieMedia,
-  });
-
-  // 10. Animation & Family (Genres 16, 10751)
-  const { data: animationMovies = [] } = useQuery<MediaItem[]>({
-    queryKey: ["movies-page-animation"],
-    queryFn: () => apiFetch("/api/tmdb/discover/movie?with_genres=16,10751"),
     select: selectMovieMedia,
   });
 
@@ -169,46 +121,54 @@ function MoviesPageContent() {
           items={topRatedMovies}
         />
 
-        {/* 6. Action Blockbusters */}
-        <MovieRow
+        {/* Below-the-fold rows — deferred fetch & DOM mounting */}
+        <DeferredMovieRow
           title="Action Blockbusters"
-          items={actionMovies}
+          queryKey={["movies-page-action"]}
+          endpoint="/api/tmdb/discover/movie?with_genres=28"
+          mediaType="movie"
         />
 
-        {/* 7. Sci-Fi & Speculative */}
-        <MovieRow
+        <DeferredMovieRow
           title="Sci-Fi & Speculative"
-          items={sciFiMovies}
+          queryKey={["movies-page-scifi"]}
+          endpoint="/api/tmdb/discover/movie?with_genres=878"
+          mediaType="movie"
         />
 
-        {/* 8. Animated & Family Blockbusters */}
-        <MovieRow
+        <DeferredMovieRow
           title="Animated & Family Blockbusters"
-          items={animationMovies}
+          queryKey={["movies-page-animation"]}
+          endpoint="/api/tmdb/discover/movie?with_genres=16,10751"
+          mediaType="movie"
         />
 
-        {/* 9. Comedy Hits */}
-        <MovieRow
+        <DeferredMovieRow
           title="Comedy Hits"
-          items={comedyMovies}
+          queryKey={["movies-page-comedy"]}
+          endpoint="/api/tmdb/discover/movie?with_genres=35"
+          mediaType="movie"
         />
 
-        {/* 10. Thriller & Suspense */}
-        <MovieRow
+        <DeferredMovieRow
           title="Thriller & Suspense"
-          items={thrillerMovies}
+          queryKey={["movies-page-thriller"]}
+          endpoint="/api/tmdb/discover/movie?with_genres=53"
+          mediaType="movie"
         />
 
-        {/* 11. Horror & Supernatural */}
-        <MovieRow
+        <DeferredMovieRow
           title="Horror & Supernatural"
-          items={horrorMovies}
+          queryKey={["movies-page-horror"]}
+          endpoint="/api/tmdb/discover/movie?with_genres=27"
+          mediaType="movie"
         />
 
-        {/* 12. Romantic Movies & Romance (At the Very Bottom) */}
-        <MovieRow
+        <DeferredMovieRow
           title="Romantic Movies & Romance"
-          items={romanceMovies}
+          queryKey={["movies-page-romance"]}
+          endpoint="/api/tmdb/discover/movie?with_genres=10749"
+          mediaType="movie"
         />
       </div>
     </div>

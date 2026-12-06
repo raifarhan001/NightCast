@@ -106,7 +106,9 @@ def register(
             detail="Email already registered",
         )
 
-    access_token = auth.create_access_token(data={"sub": new_user.email.strip().lower()})
+    access_token = auth.create_access_token(
+        data={"sub": new_user.email.strip().lower(), "is_admin": bool(new_user.is_admin)}
+    )
     _set_session_cookies(response, request, access_token)
 
     return {
@@ -138,7 +140,9 @@ def login(
             detail="Account is disabled",
         )
 
-    access_token = auth.create_access_token(data={"sub": user.email.strip().lower()})
+    access_token = auth.create_access_token(
+        data={"sub": user.email.strip().lower(), "is_admin": bool(user.is_admin)}
+    )
     _set_session_cookies(response, request, access_token)
 
     return {
@@ -151,8 +155,8 @@ def login(
 
 @router.post("/logout")
 async def logout(request: Request, response: Response):
-    raw_token = auth.extract_bearer_or_cookie_token(request)
-    await auth.revoke_token(raw_token)
+    for tok in auth.extract_all_tokens(request):
+        await auth.revoke_token(tok)
 
     cookie_secure = _should_use_secure_cookie(request)
     cookie_samesite = "lax"

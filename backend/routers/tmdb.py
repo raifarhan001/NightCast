@@ -192,13 +192,13 @@ async def build_and_cache_home_feed(cache_key: str, today_str: str, day_of_year:
         except Exception as e:
             logger.warning(f"Error enriching top_picks hero assets: {e}")
 
-    # Bounded branding enrichment (first 12 items per category row)
+    # Bounded branding enrichment (first 8 items per category row)
     unique_items_map: Dict[Any, list] = {}
     for cat_name, cat_list in feed.items():
         if cat_name == "top_picks":
             continue
         if isinstance(cat_list, list):
-            for it in cat_list[:12]:
+            for it in cat_list[:8]:
                 if isinstance(it, dict) and it.get("id"):
                     m_type = it.get("media_type") or ("tv" if it.get("first_air_date") or it.get("season") else "movie")
                     key = (it["id"], m_type)
@@ -234,8 +234,9 @@ async def build_and_cache_home_feed(cache_key: str, today_str: str, day_of_year:
     _MEMORY_FEED_CACHE["raw_json"] = raw_json
     _MEMORY_FEED_CACHE["timestamp"] = time.time()
     _MEMORY_FEED_CACHE["date_str"] = today_str
+    _MEMORY_FEED_CACHE["is_fallback"] = bool(is_fallback)
 
-    expire_time = 86400 if not is_fallback else 600
+    expire_time = 86400 if not is_fallback else 300
     await redis_cache.set(cache_key, feed, expire_seconds=expire_time)
     return feed
 
@@ -313,9 +314,10 @@ async def get_home_feed():
     mem_raw = _MEMORY_FEED_CACHE.get("raw_json")
     mem_time = _MEMORY_FEED_CACHE.get("timestamp", 0.0)
     mem_date = _MEMORY_FEED_CACHE.get("date_str", "")
+    mem_ttl = 300 if _MEMORY_FEED_CACHE.get("is_fallback") else 1200
 
     if mem_raw:
-        if (current_time - mem_time > 1200) or (mem_date != today_str):
+        if (current_time - mem_time > mem_ttl) or (mem_date != today_str):
             trigger_background_feed_refresh(cache_key, today_str, day_of_year)
         return Response(content=mem_raw, media_type="application/json")
 
@@ -323,7 +325,7 @@ async def get_home_feed():
     if _is_valid_cached_feed(mem_data):
         mem_raw = json.dumps(mem_data)
         _MEMORY_FEED_CACHE["raw_json"] = mem_raw
-        if (current_time - mem_time > 1200) or (mem_date != today_str):
+        if (current_time - mem_time > mem_ttl) or (mem_date != today_str):
             trigger_background_feed_refresh(cache_key, today_str, day_of_year)
         return Response(content=mem_raw, media_type="application/json")
 
@@ -351,6 +353,7 @@ async def get_home_feed():
     _MEMORY_FEED_CACHE["raw_json"] = raw_fallback
     _MEMORY_FEED_CACHE["timestamp"] = current_time
     _MEMORY_FEED_CACHE["date_str"] = today_str
+    _MEMORY_FEED_CACHE["is_fallback"] = True
     return Response(content=raw_fallback, media_type="application/json")
 
 
@@ -376,7 +379,8 @@ async def get_ai_movie_suggestions():
             item["media_type"] = "movie"
         rng = random.Random(f"{today_str}-ai-movies")
         rng.shuffle(items)
-        await redis_cache.set(cache_key, items, expire_seconds=86400)
+        if items:
+            await redis_cache.set(cache_key, items, expire_seconds=86400)
         return items
     except Exception:
         return [{**m, "media_type": "movie"} for m in MOCK_MOVIES.values()]
@@ -404,7 +408,8 @@ async def get_ai_series_suggestions():
             item["media_type"] = "tv"
         rng = random.Random(f"{today_str}-ai-tv")
         rng.shuffle(items)
-        await redis_cache.set(cache_key, items, expire_seconds=86400)
+        if items:
+            await redis_cache.set(cache_key, items, expire_seconds=86400)
         return items
     except Exception:
         return [{**t, "media_type": "tv"} for t in MOCK_TV.values()]

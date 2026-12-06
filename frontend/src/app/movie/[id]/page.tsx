@@ -12,7 +12,7 @@ import { getSafeYouTubeKey } from "../../../lib/urlSafety";
 import { DetailsSkeleton } from "../../../components/shared/Skeletons";
 import { MovieErrorBoundary } from "../../../components/shared/ErrorBoundaries";
 import MovieRow from "../../../components/shared/MovieRow";
-import { Play, Star, Bookmark, BookmarkCheck, Clock, Calendar, Languages, Send, Sparkles, RotateCcw, Film, Plus, Check, Clapperboard, Download, Share2, X, ListOrdered, Blend } from "lucide-react";
+import { Play, Star, Bookmark, BookmarkCheck, Clock, Calendar, Languages, Send, Sparkles, RotateCcw, Film, Plus, Check, Clapperboard, Share2, X, ListOrdered, Blend } from "lucide-react";
 
 function MovieDetailsPage() {
   const router = useRouter();
@@ -59,13 +59,15 @@ function MovieDetailsPage() {
     enabled: !!activeProfile,
   });
 
-  const isFavorite = favorites.some((fav) => fav.media_id === id);
+  const isFavorite = favorites.some(
+    (fav) => String(fav.media_id) === String(id) && (!fav.media_type || fav.media_type === "movie")
+  );
 
   const toggleFavoriteMutation = useMutation({
     mutationFn: () => {
       const headers: Record<string, string> = activeProfile ? { "X-Profile-ID": activeProfile.id } : {};
       if (isFavorite) {
-        return apiFetch(`/api/user/favorites/${id}`, { method: "DELETE", headers });
+        return apiFetch(`/api/user/favorites/${id}?media_type=movie`, { method: "DELETE", headers });
       } else {
         return apiFetch("/api/user/favorites", {
           method: "POST",
@@ -306,18 +308,6 @@ function MovieDetailsPage() {
                 </button>
               )}
 
-              {/* Download */}
-              <a
-                href={`https://web.screenscape.fun/download/movie/${id}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Download Options"
-                aria-label="Download Options"
-                className="w-12 h-12 rounded-2xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 backdrop-blur-xl flex items-center justify-center text-white transition-all cursor-pointer active:scale-95 shadow-[inset_0_1px_1px_rgba(255,255,255,0.15)]"
-              >
-                <Download className="w-5 h-5 text-white/90" />
-              </a>
-
               {/* Share */}
               <button
                 onClick={handleShare}
@@ -387,7 +377,7 @@ function MovieDetailsPage() {
 
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-xl bg-white text-black font-semibold text-xs shadow-2xl flex items-center gap-2">
+        <div className="fixed bottom-24 md:bottom-6 right-4 md:right-6 z-50 px-4 py-2.5 rounded-xl bg-white text-black font-semibold text-xs shadow-2xl flex items-center gap-2">
           <Check className="w-4 h-4 text-emerald-600" />
           <span>{toastMessage}</span>
         </div>

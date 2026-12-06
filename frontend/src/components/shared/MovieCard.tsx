@@ -9,6 +9,7 @@ import { soundFx } from "../../lib/soundEffects";
 import {
   getCleanMediaId,
   readWatchlistMap,
+  subscribeWatchlistUpdates,
   upsertLocalWatchlistItem,
   removeLocalWatchlistItem,
 } from "../../lib/progress";
@@ -67,8 +68,7 @@ function MovieCard({ item, onRemove }: MovieCardProps) {
       setInWatchlist(Boolean(map[cleanId]));
     };
     syncSaved();
-    window.addEventListener("nightcast:watchlist-update", syncSaved);
-    return () => window.removeEventListener("nightcast:watchlist-update", syncSaved);
+    return subscribeWatchlistUpdates(syncSaved);
   }, [cleanId, activeProfileId]);
 
   const handleToggleWatchlist = async (e: React.MouseEvent) => {
@@ -264,7 +264,7 @@ function MovieCard({ item, onRemove }: MovieCardProps) {
         } z-30 w-9 h-9 sm:w-8 sm:h-8 rounded-full border flex items-center justify-center transition-all cursor-pointer shadow-md ${
           inWatchlist
             ? "bg-[#39AEA9] text-[#070D14] border-[#39AEA9] opacity-100"
-            : "bg-black/80 hover:bg-[#39AEA9] text-white/90 hover:text-[#070D14] border-white/20 opacity-90 sm:opacity-0 sm:group-hover/card:opacity-100 focus:opacity-100"
+            : "bg-black/80 hover:bg-[#39AEA9] text-white/90 hover:text-[#070D14] border-white/20 opacity-90 sm:opacity-0 [@media(hover:none)]:opacity-90 sm:group-hover/card:opacity-100 focus:opacity-100"
         }`}
         title={inWatchlist ? "Remove from Watchlist" : "Add to Watchlist"}
         aria-label={inWatchlist ? `Remove ${title} from Watchlist` : `Add ${title} to Watchlist`}
@@ -281,7 +281,7 @@ function MovieCard({ item, onRemove }: MovieCardProps) {
             soundFx.playTap();
             onRemove();
           }}
-          className="absolute top-2 right-2 z-30 w-9 h-9 sm:w-8 sm:h-8 rounded-full bg-black/80 hover:bg-rose-600 text-white/90 hover:text-white border border-white/20 opacity-90 sm:opacity-0 sm:group-hover/card:opacity-100 focus:opacity-100 flex items-center justify-center transition-all cursor-pointer shadow-md"
+          className="absolute top-2 right-2 z-30 w-9 h-9 sm:w-8 sm:h-8 rounded-full bg-black/80 hover:bg-rose-600 text-white/90 hover:text-white border border-white/20 opacity-90 sm:opacity-0 [@media(hover:none)]:opacity-90 sm:group-hover/card:opacity-100 focus:opacity-100 flex items-center justify-center transition-all cursor-pointer shadow-md"
           title="Remove from Continue Watching"
           aria-label={`Remove ${title} from Continue Watching`}
         >

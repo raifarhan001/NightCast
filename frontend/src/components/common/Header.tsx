@@ -497,7 +497,7 @@ function HeaderContent() {
                   type="search"
                   role="combobox"
                   aria-expanded={isSuggestionsOpen}
-                  aria-controls="search-suggestions-menu"
+                  aria-controls={isSuggestionsOpen ? "search-suggestions-menu" : undefined}
                   aria-activedescendant={selectedIndex >= 0 ? `search-option-${selectedIndex}` : undefined}
                   aria-autocomplete="list"
                   aria-label="Search movies, TV shows, and titles"
@@ -511,8 +511,8 @@ function HeaderContent() {
                   onKeyDown={handleInputKeyDown}
                   placeholder={
                     isAiMode
-                      ? "Describe mood or plot (Urdu / English)..."
-                      : "Search for Movie or TV"
+                      ? "Describe mood or plot..."
+                      : "Search movies & TV..."
                   }
                   className={`min-w-0 flex-1 bg-transparent text-base md:text-xs text-[#F4F4F5] placeholder-[#9DB4B9] focus:outline-none font-sans transition-all duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                     isAiMode ? "placeholder-[#5DD6D0]" : ""
@@ -566,7 +566,7 @@ function HeaderContent() {
                   onClick={() => setIsFilterOpen((prev) => !prev)}
                   aria-label="Toggle genre filters"
                   aria-expanded={isFilterOpen}
-                  aria-controls="genre-filter-dropdown"
+                  aria-controls={isFilterOpen ? "genre-filter-dropdown" : undefined}
                   className="w-9 h-9 md:w-6 md:h-6 -my-1 rounded-full flex items-center justify-center text-[#9DB4B9] hover:text-[#F0F0F0] hover:bg-white/10 transition shrink-0 cursor-pointer focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
                   title="Filter Movies"
                 >
@@ -604,7 +604,7 @@ function HeaderContent() {
                   id="search-suggestions-menu"
                   role="listbox"
                   aria-label="Search suggestions"
-                  className="absolute top-full right-0 mt-2 w-[calc(100vw-32px)] sm:w-96 max-w-sm bg-[#0B131B]/95 backdrop-blur-3xl backdrop-saturate-150 border border-white/[0.12] rounded-2xl shadow-[inset_0_1px_1px_rgba(255,255,255,0.15),0_25px_60px_rgba(0,0,0,0.95)] overflow-hidden z-50 divide-y divide-white/[0.08]"
+                  className="fixed sm:absolute inset-x-4 sm:inset-x-auto sm:right-0 top-16 sm:top-full mt-0 sm:mt-2 w-auto sm:w-96 max-w-none sm:max-w-sm bg-[#0B131B]/95 backdrop-blur-3xl backdrop-saturate-150 border border-white/[0.12] rounded-2xl shadow-[inset_0_1px_1px_rgba(255,255,255,0.15),0_25px_60px_rgba(0,0,0,0.95)] overflow-hidden z-50 divide-y divide-white/[0.08]"
                 >
                   {/* AI Mood Banner when vibe is present */}
                   {isAiMode && aiMoodData && (

@@ -285,6 +285,51 @@ async def ingest_media_metadata(db: Session, media_id: str, media_type: str, tit
     invalidate_vector_cache()
 
 
+def populate_mock_embeddings_sync(db: Session):
+    """Synchronous startup helper offloaded to a worker thread so it never blocks the event loop."""
+    try:
+        existing_count = db.query(models.SemanticMetadata.media_id).count()
+        if existing_count >= (len(MOCK_MOVIES) + len(MOCK_TV)):
+            logger.info("Semantic metadata already populated, skipping mock insertion.")
+            return
+
+        for _, m in MOCK_MOVIES.items():
+            genres = [g["name"] for g in m.get("genres", [])]
+            desc = f"Title: {m['title']}. Overview: {m['overview']}. Genres: {', '.join(genres)}."
+            vector = get_local_embedding(desc)
+            existing = db.query(models.SemanticMetadata).filter(
+                models.SemanticMetadata.media_id == str(m["id"]),
+                models.SemanticMetadata.media_type == "movie",
+            ).first()
+            if existing:
+                existing.title, existing.description, existing.embedding = m["title"], desc, vector
+            else:
+                db.add(models.SemanticMetadata(
+                    media_id=str(m["id"]), media_type="movie", title=m["title"], description=desc, embedding=vector
+                ))
+
+        for _, t in MOCK_TV.items():
+            genres = [g["name"] for g in t.get("genres", [])]
+            desc = f"Title: {t['name']}. Overview: {t['overview']}. Genres: {', '.join(genres)}."
+            vector = get_local_embedding(desc)
+            existing = db.query(models.SemanticMetadata).filter(
+                models.SemanticMetadata.media_id == str(t["id"]),
+                models.SemanticMetadata.media_type == "tv",
+            ).first()
+            if existing:
+                existing.title, existing.description, existing.embedding = t["name"], desc, vector
+            else:
+                db.add(models.SemanticMetadata(
+                    media_id=str(t["id"]), media_type="tv", title=t["name"], description=desc, embedding=vector
+                ))
+        db.commit()
+        invalidate_vector_cache()
+        logger.info("Successfully pre-populated vector database.")
+    except Exception as e:
+        db.rollback()
+        logger.error(f"Failed to pre-populate database: {e}")
+
+
 async def populate_mock_embeddings(db: Session):
     """Pre-populates the vector index with mock catalog items so semantic search is instantly live."""
     try:

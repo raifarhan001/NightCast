@@ -189,6 +189,7 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
   const isEmbedUrl =
     rawUrl.includes("embed") ||
     rawUrl.includes("iframe") ||
+    rawUrl.includes("vidprime") ||
     rawUrl.includes("vidsrc") ||
     rawUrl.includes("autoembed") ||
     rawUrl.includes("vidbolt") ||
@@ -747,6 +748,7 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
 
   // Fallback for third-party iframe embeds
   if (!isEffectiveHls && rawUrl) {
+    const isSandboxSafeEmbed = rawUrl.includes("vidprime.top");
     return (
       <div className="relative w-full h-full aspect-video bg-[#0A0F11] rounded-2xl overflow-hidden shadow-2xl border border-white/10">
         <iframe
@@ -756,7 +758,12 @@ const NightCastPlayer = React.memo(function NightCastPlayer({
           scrolling="no"
           title="NightCast Media Player"
           referrerPolicy="no-referrer"
-          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+          sandbox={
+            isSandboxSafeEmbed
+              ? "allow-scripts allow-same-origin allow-forms allow-presentation"
+              : undefined
+          }
         />
       </div>
     );

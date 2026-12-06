@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import json
 import logging
 import os
@@ -70,7 +71,7 @@ class BoundedTTLCache:
                     return
                 self._dirty = False
                 self._flush_timer = None
-                snapshot = list(self._cache.items())[-500:]
+                snapshot = [(k, (copy.deepcopy(val), exp)) for k, (val, exp) in list(self._cache.items())[-500:]]
             try:
                 data = {k: {"val": val, "exp": exp} for k, (val, exp) in snapshot}
                 tmp_file = CACHE_FILE + ".tmp"

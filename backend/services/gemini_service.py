@@ -162,6 +162,9 @@ async def call_gemini_api(
     for model in GEMINI_MODEL_CANDIDATES:
         try:
             resp = await client.post(_gemini_url(model), json=payload, headers=headers)
+            if resp.status_code in (401, 403):
+                logger.warning(f"Gemini authentication/permission error {resp.status_code} on '{model}'; aborting fallback.")
+                return None
             if resp.status_code in (404, 429, 500, 502, 503, 504):
                 logger.warning(f"Gemini model '{model}' returned status {resp.status_code}; trying fallback.")
                 continue
@@ -291,12 +294,11 @@ async def _resolve_tmdb_candidate(
             return None
 
         media_id = str(top["id"])
-        if exclude_ids and media_id in exclude_ids:
-            return None
-
         media_type = top.get("media_type") or rec_type or ("tv" if preferred_type == "tv" else "movie")
         if media_type not in ("movie", "tv"):
             media_type = "movie"
+        if exclude_ids and (media_id in exclude_ids or f"{media_type}:{media_id}" in exclude_ids):
+            return None
 
         base = _normalize_media_item(top, media_type)
 
@@ -844,8 +846,10 @@ async def generate_movie_order(media_type: str, tmdb_id: str) -> Dict[str, Any]:
         "entries": by_release,
     }
 
+    is_gemini = bool(parsed and parsed.get("entries"))
+    result["generation_source"] = "gemini" if is_gemini else "tmdb_fallback"
     try:
-        await redis_cache.set(cache_key, result, expire_seconds=86400)
+        await redis_cache.set(cache_key, result, expire_seconds=86400 if is_gemini else 300)
     except Exception:
         pass
     return result
@@ -999,18 +1003,21 @@ async def generate_mood_match(payload: Dict[str, Any]) -> Dict[str, Any]:
             if len(valid_items) >= limit:
                 break
 
-    mood_color = (parsed or {}).get("mood_color") or MOOD_GENRE_FALLBACKS.get(mood.lower(), {}).get("color", "#39AEA9")
+    raw_color = str((parsed or {}).get("mood_color") or "").strip()
+    fallback_color = MOOD_GENRE_FALLBACKS.get(mood.lower(), {}).get("color", "#39AEA9")
+    mood_color = raw_color if re.fullmatch(r"#[0-9a-fA-F]{6}", raw_color) else fallback_color
+    is_gemini = bool(parsed)
     response_payload = {
         "vibe": (parsed or {}).get("vibe") or f"{(mood or 'Custom').replace('_', ' ').title()} Session",
         "reasoning": (parsed or {}).get("reasoning")
         or f"Catalog matches filtered for {goal_desc} with {pace_desc} pacing (TMDB fallback).",
         "mood_color": mood_color,
         "playlist_tags": (parsed or {}).get("playlist_tags") or [pace_desc.title(), tone_desc.title()],
-        "generation_source": "gemini" if parsed else "tmdb_fallback",
+        "generation_source": "gemini" if is_gemini else "tmdb_fallback",
         "results": valid_items[:limit],
     }
     try:
-        await redis_cache.set(cache_key, response_payload, expire_seconds=1800)
+        await redis_cache.set(cache_key, response_payload, expire_seconds=1800 if is_gemini else 300)
     except Exception:
         pass
     return response_payload
@@ -1325,10 +1332,10 @@ async def generate_blend(
     if len(valid_items) < 4:
         rec_tasks = []
         for s in (seeds_a[:2] + seeds_b[:2]):
-            sid = s.get("id")
-            stype = s.get("media_type") or "movie"
-            if sid:
-                rec_tasks.append(tmdb_client.get_recommendations(stype, str(sid)))
+            sid = str(s.get("id") or "").strip()
+            stype = s.get("media_type") if s.get("media_type") in ("movie", "tv") else "movie"
+            if sid.isdigit() and len(sid) <= 12:
+                rec_tasks.append(tmdb_client.get_recommendations(stype, sid))
         if not rec_tasks:
             rec_tasks.append(tmdb_client.get_trending("all" if media_type == "all" else media_type, "week"))
         pools = await asyncio.gather(*rec_tasks)

@@ -15,17 +15,15 @@ import {
   AlertTriangle,
   RotateCcw,
   SkipForward,
-  FastForward,
-  Rewind,
-  Clock,
   Maximize2,
   Minimize2,
   Tv,
   List,
   Keyboard,
   ArrowLeft,
-  Download,
   Users,
+  ShieldCheck,
+  ShieldOff,
 } from 'lucide-react';
 import { soundFx } from '../../../../lib/soundEffects';
 import AmbientGlow from '../../../../components/shared/AmbientGlow';
@@ -46,6 +44,8 @@ import { PlayerSkeleton } from '../../../../components/shared/Skeletons';
 import { PlayerErrorBoundary } from '../../../../components/shared/ErrorBoundaries';
 
 const ALLOWED_PLAYER_ORIGINS = new Set([
+  'https://vidprime.top',
+  'https://www.vidprime.top',
   'https://vidbolt.st',
   'https://www.vidbolt.st',
   'https://vidbolt.xyz',
@@ -55,6 +55,11 @@ const ALLOWED_PLAYER_ORIGINS = new Set([
   'https://screenscape.me',
   'https://vidstuck.cc',
   'https://www.vidstuck.cc',
+  'https://vidlink.pro',
+  'https://www.vidking.net',
+  'https://vidsrc.me',
+  'https://vidsrc.to',
+  'https://vidsrc.net',
 ]);
 
 function attachTimestampToUrl(url: string, seconds: number): string {
@@ -82,7 +87,7 @@ function attachTimestampToUrl(url: string, seconds: number): string {
         urlObj.searchParams.set('branding', 'NightCast');
       }
     }
-    if (url.includes('vidbolt')) {
+    if (url.includes('vidbolt') || url.includes('vidprime')) {
       if (!urlObj.searchParams.has('theme')) {
         urlObj.searchParams.set('theme', '39AEA9');
       }
@@ -147,16 +152,17 @@ function WatchPageContent() {
   const buildServers = useCallback((seasonNum: number, episodeNum: number) => {
     return [
       {
-        id: 'vidbolt',
-        name: 'Server 1 (VidBolt)',
+        id: 'vidprime',
+        name: 'Server 1 (VidPrime • Ad-Free)',
         url: type === 'tv'
-          ? `https://vidbolt.st/tv/${id}/${seasonNum}/${episodeNum}?theme=39AEA9`
+          ? `https://vidprime.top/tv/${id}/${seasonNum}/${episodeNum}?theme=39AEA9`
           : type === 'anime'
-          ? `https://vidbolt.st/anime/${id}/${episodeNum}?theme=39AEA9`
-          : `https://vidbolt.st/movie/${id}?theme=39AEA9`,
+          ? `https://vidprime.top/tv/${id}/1/${episodeNum}?theme=39AEA9`
+          : `https://vidprime.top/movie/${id}?theme=39AEA9`,
         type: 'iframe',
+        sandbox_safe: true,
         language: 'en',
-        language_name: 'VidBolt (Main Server)'
+        language_name: 'VidPrime (Popup-Shielded)'
       },
       {
         id: 'screenscape',
@@ -165,18 +171,33 @@ function WatchPageContent() {
           ? `https://web.screenscape.fun/embed?tmdb=${id}&type=tv&s=${seasonNum}&e=${episodeNum}&lan=hindi`
           : `https://web.screenscape.fun/embed?tmdb=${id}&type=movie&lan=hindi`,
         type: 'iframe',
+        sandbox_safe: false,
         language: 'hi',
         language_name: 'ScreenScape (Hindi Dubbed)'
       },
       {
+        id: 'vidbolt',
+        name: 'Server 3 (VidBolt)',
+        url: type === 'tv'
+          ? `https://vidbolt.st/tv/${id}/${seasonNum}/${episodeNum}?theme=39AEA9`
+          : type === 'anime'
+          ? `https://vidbolt.st/anime/${id}/${episodeNum}?theme=39AEA9`
+          : `https://vidbolt.st/movie/${id}?theme=39AEA9`,
+        type: 'iframe',
+        sandbox_safe: false,
+        language: 'en',
+        language_name: 'VidBolt'
+      },
+      {
         id: 'vidstuck',
-        name: 'Server 3 (VidStuck)',
+        name: 'Server 4 (VidStuck)',
         url: type === 'tv'
           ? `https://vidstuck.cc/embed/tv/${id}/${seasonNum}/${episodeNum}?color=39AEA9&branding=NightCast&nextEpisode=true&episodeSelector=true&autoplayNextEpisode=true&overlay=true`
           : type === 'anime'
           ? `https://vidstuck.cc/embed/tv/${id}/1/${episodeNum}?color=39AEA9&branding=NightCast&nextEpisode=true&episodeSelector=true&autoplayNextEpisode=true&overlay=true`
           : `https://vidstuck.cc/embed/movie/${id}?color=39AEA9&branding=NightCast`,
         type: 'iframe',
+        sandbox_safe: false,
         language: 'en',
         language_name: 'VidStuck'
       }
@@ -185,7 +206,8 @@ function WatchPageContent() {
 
   const [servers, setServers] = useState<any[]>(() => buildServers(initialSeason, initialEpisode));
 
-  const [activeServerId, setActiveServerId] = useState<string>('vidbolt');
+  const [activeServerId, setActiveServerId] = useState<string>('vidprime');
+  const [isAdShieldActive, setIsAdShieldActive] = useState<boolean>(true);
   const [playerUrl, setPlayerUrl] = useState<string>("");
   const [playerReloadKey, setPlayerReloadKey] = useState<number>(0);
   const [isStalled, setIsStalled] = useState<boolean>(false);
@@ -196,6 +218,7 @@ function WatchPageContent() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Active Playback Tracking Refs (All playback progress is isolated in refs to prevent unnecessary page re-renders)
+  const playerIframeRef = useRef<HTMLIFrameElement>(null);
   const initialResumeTimeRef = useRef<number>(0);
   const playbackSecondsRef = useRef<number>(0);
   const watchDurationSecondsRef = useRef<number>(0);
@@ -266,14 +289,21 @@ function WatchPageContent() {
         localStorage.removeItem('nightcast_preferred_server_v6');
         localStorage.removeItem('nightcast_preferred_server_v7');
         localStorage.removeItem('nightcast_preferred_server_v8');
-        const savedServer = localStorage.getItem('nightcast_preferred_server_v12');
-        if (savedServer && ['vidbolt', 'screenscape', 'vidstuck'].includes(savedServer)) {
+        localStorage.removeItem('nightcast_preferred_server_v12');
+        const savedServer = localStorage.getItem('nightcast_preferred_server_v13');
+        if (savedServer && ['vidprime', 'screenscape', 'vidbolt', 'vidstuck'].includes(savedServer)) {
           setActiveServerId(savedServer);
         } else {
-          setActiveServerId('vidbolt');
+          setActiveServerId('vidprime');
         }
         localStorage.removeItem('nightcast_ad_shield_v2');
         localStorage.removeItem('nightcast_ad_shield_v3');
+        const savedShield = localStorage.getItem('nightcast_ad_shield_v4');
+        if (savedShield !== null) {
+          setIsAdShieldActive(savedShield === 'true');
+        } else {
+          setIsAdShieldActive(true);
+        }
       } catch {}
 
       if (!searchParams.get('season') && type === 'tv' && id) {
@@ -318,6 +348,17 @@ function WatchPageContent() {
     const target = list.find((s: any) => s.id === activeServerId) || list[0];
     if (target && target.type === 'iframe') {
       const isTv = type === 'tv' || type === 'anime';
+      if (target.id === 'vidprime') {
+        return {
+          ...target,
+          sandbox_safe: true,
+          url: type === 'tv'
+            ? `https://vidprime.top/tv/${id}/${currentSeason}/${currentEpisode}?theme=39AEA9`
+            : type === 'anime'
+            ? `https://vidprime.top/tv/${id}/1/${currentEpisode}?theme=39AEA9`
+            : `https://vidprime.top/movie/${id}?theme=39AEA9`
+        };
+      }
       if (target.id === 'vidbolt') {
         return {
           ...target,
@@ -350,6 +391,11 @@ function WatchPageContent() {
     return target;
   }, [servers, buildServers, currentSeason, currentEpisode, activeServerId, type, id]);
   const activeServer = rawActiveServer;
+  const isSandboxSupported =
+    activeServerId === 'vidprime' ||
+    Boolean((activeServer as any)?.sandbox_safe) ||
+    playerUrl.includes('vidprime.top');
+  const isSandboxApplied = isAdShieldActive && isSandboxSupported;
 
   useEffect(() => {
     const seasonParam = searchParams.get('season');
@@ -368,7 +414,11 @@ function WatchPageContent() {
     const fetchMeta = async () => {
       try {
         if (!id || !type) return;
-        const data = await apiFetch(`/api/tmdb/${type}/${id}`);
+        const tmdbType = type === 'anime' ? 'tv' : type;
+        const [data, recs] = await Promise.all([
+          apiFetch(`/api/v1/tmdb/${tmdbType}/${id}`),
+          apiFetch(`/api/v1/tmdb/${tmdbType}/${id}/recommendations`).catch(() => []),
+        ]);
         setMeta(data);
 
         const backdrop = data?.backdrop_path || data?.poster_path;
@@ -376,8 +426,6 @@ function WatchPageContent() {
         if (backdrop) {
           useAmbientStore.getState().setActiveBackdrop(backdrop, title);
         }
-
-        const recs = await apiFetch(`/api/tmdb/${type}/${id}/recommendations`);
         setRecommendations(recs || []);
       } catch (err) {
         console.error("Meta fetch error", err);
@@ -411,19 +459,20 @@ function WatchPageContent() {
     const fetchServers = async () => {
       try {
         if (!id || !type) return;
+        const tmdbType = type === 'anime' ? 'tv' : type;
         const lang = settings?.preferred_language === 'hi' ? 'hi' : 'all';
         const data = await apiFetch(
-          `/api/tmdb/${type}/${id}/streams?season=${currentSeason}&episode=${currentEpisode}&language=${lang}`
+          `/api/v1/tmdb/${tmdbType}/${id}/streams?season=${currentSeason}&episode=${currentEpisode}&language=${lang}`
         );
         if (data?.servers && data.servers.length > 0) {
           setServers(data.servers);
           const preferred = typeof window !== 'undefined'
-            ? localStorage.getItem('nightcast_preferred_server_v12')
+            ? localStorage.getItem('nightcast_preferred_server_v13')
             : null;
           if (preferred && data.servers.some((s: any) => s.id === preferred)) {
             setActiveServerId(preferred);
           } else {
-            const defaultServer = data.servers.find((s: any) => s.id === 'vidbolt') || data.servers[0];
+            const defaultServer = data.servers.find((s: any) => s.id === 'vidprime') || data.servers[0];
             setActiveServerId(defaultServer.id);
           }
         }
@@ -461,11 +510,18 @@ function WatchPageContent() {
     lastProgressAdvanceTimeRef.current = Date.now();
     isUserPausedRef.current = false;
 
-    const finalUrl = attachTimestampToUrl(activeServer.url, seconds);
+    let finalUrl = attachTimestampToUrl(activeServer.url, seconds);
+    if (settings?.autoplay !== undefined && (finalUrl.includes('vidprime') || finalUrl.includes('vidbolt'))) {
+      try {
+        const u = new URL(finalUrl);
+        u.searchParams.set('autoPlay', settings.autoplay ? 'true' : 'false');
+        finalUrl = u.toString();
+      } catch {}
+    }
     setPlayerUrl(finalUrl);
     setIsIframeLoaded(false);
     setIsStalled(false);
-  }, [activeServerId, id, type, currentSeason, currentEpisode, playerReloadKey]);
+  }, [activeServerId, activeServer?.url, id, type, currentSeason, currentEpisode, playerReloadKey, settings?.autoplay]);
 
   // If iframe onLoad hasn't fired after 2 seconds (due to adblocker or sandbox), mark as loaded so heartbeat and progress can run
   useEffect(() => {
@@ -838,6 +894,9 @@ function WatchPageContent() {
           ALLOWED_PLAYER_ORIGINS.has(origin) ||
           (typeof window !== 'undefined' && origin === window.location.origin);
         if (!isKnownOrigin) return;
+        if (playerIframeRef.current?.contentWindow && event.source !== playerIframeRef.current.contentWindow) {
+          return;
+        }
 
         let data = event.data;
         if (typeof data === 'string') {
@@ -950,7 +1009,7 @@ function WatchPageContent() {
           let watchedSec: number | undefined;
           let durSec: number | undefined;
           if (Array.isArray(hist) && hist.length > 0) {
-            const entry = hist.find((h: any) => String(h.tmdb) === String(currentMediaId) || String(h.id) === String(currentMediaId)) || hist[0];
+            const entry = hist.find((h: any) => String(h.tmdb) === String(currentMediaId) || String(h.id) === String(currentMediaId));
             watchedSec = entry?.currentTime ?? entry?.progress ?? entry?.time ?? entry?.watched;
             durSec = entry?.duration;
           } else if (typeof hist === 'object' && hist !== null) {
@@ -1010,13 +1069,13 @@ function WatchPageContent() {
           data.data?.state === 'paused'
         );
 
-        if (curTime !== undefined && !isNaN(curTime) && curTime >= 1) {
+        if (curTime !== undefined && isFinite(curTime) && curTime >= 1 && curTime <= 86400) {
           lastRealPlayerEventTimeRef.current = Date.now();
           hasRealPlayerEventsRef.current = true;
           playbackSecondsRef.current = curTime;
           // Notice: progress is stored in ref, zero state updates to prevent re-renders!
           const estDuration = getEstimatedDurationRef.current?.() || 0;
-          const validDur = (dur && !isNaN(dur) && dur > 0) ? dur : estDuration;
+          const validDur = (dur && isFinite(dur) && dur > 0 && dur <= 86400) ? dur : estDuration;
           handlePlayerProgressRef.current?.(curTime, validDur, isPauseEvent);
         }
 
@@ -1256,7 +1315,7 @@ function WatchPageContent() {
     if (nextServer && !failedServerIds.includes(nextServer.id)) {
       setActiveServerId(nextServer.id);
       if (typeof window !== 'undefined') {
-        localStorage.setItem('nightcast_preferred_server_v12', nextServer.id);
+        localStorage.setItem('nightcast_preferred_server_v13', nextServer.id);
       }
       soundFx.playTap();
       setToastMessage(`Switched stream engine to ${nextServer.name}`);
@@ -1410,15 +1469,16 @@ function WatchPageContent() {
             startAt={initialResumeTimeRef.current}
             onProgress={handlePlayerProgress}
             onEnded={triggerNextEpisodeOverlay}
-            poster={meta?.backdrop_path ? `https://image.tmdb.org/t/p/original${meta.backdrop_path}` : undefined}
+            poster={meta?.backdrop_path ? ImageService.getBackdrop(meta.backdrop_path, 'original', movieTitle) : undefined}
             onError={handleHlsError}
             onSwitchServer={cycleNextServer}
             partySync={hlsPartySync}
           />
         ) : (
           <iframe
+            ref={playerIframeRef}
             id={activeServerId === 'screenscape' ? 'screenscape-player' : undefined}
-            key={`${activeServerId}-${id}-${type === 'tv' ? `s${currentSeason}e${currentEpisode}` : 'movie'}-${playerReloadKey}`}
+            key={`${activeServerId}-${isSandboxApplied ? 'sb1' : 'sb0'}-${id}-${type === 'tv' ? `s${currentSeason}e${currentEpisode}` : 'movie'}-${playerReloadKey}`}
             src={playerUrl}
             onLoad={() => {
               setIsIframeLoaded(true);
@@ -1431,7 +1491,12 @@ function WatchPageContent() {
             scrolling="no"
             title="NightCast Media Player"
             referrerPolicy="no-referrer"
-            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share; fullscreen"
+            sandbox={
+              isSandboxApplied
+                ? 'allow-scripts allow-same-origin allow-forms allow-presentation'
+                : undefined
+            }
           />
         )
       ) : (
@@ -1828,21 +1893,61 @@ function WatchPageContent() {
               </h1>
             </div>
 
-            {/* Quick Action Pill Controls (Theater Mode, Episode Drawer, Shortcuts, Downloads) */}
+            {/* Quick Action Pill Controls (Ad-Shield, Watch Party, Theater Mode, Episode Drawer, Shortcuts) */}
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {/* Direct Download Mirrors */}
-              <a
-                href={`https://web.screenscape.fun/download/${type === 'tv' ? 'tv' : 'movie'}/${id}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => soundFx.playTap()}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-white/[0.1] bg-white/[0.08] hover:bg-white/[0.14] text-[#8FA8AD] hover:text-[#39AEA9] text-xs font-sans font-medium transition-all active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
-                title="Direct Download Links Across Mirrors (ScreenScape)"
-                aria-label="Direct Download Links"
-              >
-                <Download className="w-3.5 h-3.5 text-[#39AEA9]" />
-                <span className="hidden sm:inline font-semibold">Downloads</span>
-              </a>
+              {/* Ad-Shield Status / Toggle */}
+              {isSandboxSupported ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playTap();
+                    setIsAdShieldActive((prev) => {
+                      const next = !prev;
+                      if (typeof window !== 'undefined') {
+                        localStorage.setItem('nightcast_ad_shield_v4', String(next));
+                      }
+                      setToastMessage(
+                        next
+                          ? 'Ad-Shield ON: Popups & redirects blocked inside player'
+                          : 'Ad-Shield OFF: Popup blocker disabled'
+                      );
+                      return next;
+                    });
+                  }}
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-sans font-semibold transition-all active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9] ${
+                    isAdShieldActive
+                      ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border-emerald-400/35 shadow-[0_0_12px_rgba(16,185,129,0.2)]'
+                      : 'bg-white/[0.08] hover:bg-white/[0.14] text-[#8FA8AD] hover:text-white border-white/[0.1]'
+                  }`}
+                  title={isAdShieldActive ? 'Ad-Shield ON: Blocks popup tabs & redirects' : 'Ad-Shield OFF: Click to enable popup blocker'}
+                  aria-label="Toggle Ad-Shield"
+                >
+                  {isAdShieldActive ? (
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                  ) : (
+                    <ShieldOff className="w-3.5 h-3.5 text-[#8FA8AD]" />
+                  )}
+                  <span>{isAdShieldActive ? 'Ad-Shield ON' : 'Ad-Shield OFF'}</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundFx.playTap();
+                    setActiveServerId('vidprime');
+                    if (typeof window !== 'undefined') {
+                      localStorage.setItem('nightcast_preferred_server_v13', 'vidprime');
+                    }
+                    setToastMessage('Switched to VidPrime (Ad-Free Shield ON)');
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-400/30 bg-amber-400/10 hover:bg-amber-400/20 text-amber-200 text-xs font-sans font-medium transition-all active:scale-95 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#39AEA9]"
+                  title="This server blocks browser sandbox; switch to Server 1 (VidPrime) for popup blocking"
+                  aria-label="Switch to Ad-Free Shielded Server"
+                >
+                  <ShieldOff className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Unshielded • Use Ad-Free</span>
+                </button>
+              )}
 
               {/* Watch Party Button */}
               <button
@@ -1958,7 +2063,7 @@ function WatchPageContent() {
                       soundFx.playTap();
                       setActiveServerId(srv.id);
                       if (typeof window !== 'undefined') {
-                        localStorage.setItem('nightcast_preferred_server_v12', srv.id);
+                        localStorage.setItem('nightcast_preferred_server_v13', srv.id);
                       }
                     }}
                     className={

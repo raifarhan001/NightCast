@@ -1,8 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 
-const SAFE_YT_ID = /^[A-Za-z0-9_-]{6,20}$/;
-
 function decodeBase64Url(input: string): Uint8Array<ArrayBuffer> {
   const base64 = input.replace(/-/g, '+').replace(/_/g, '/');
   const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
@@ -33,6 +31,10 @@ async function verifyJwtAndExtractPayload(rawToken: string | undefined | null): 
   if (parts.length !== 3) return null;
 
   try {
+    const headerBytes = decodeBase64Url(parts[0]);
+    const header = JSON.parse(new TextDecoder().decode(headerBytes));
+    if (!header || header.alg !== 'HS256') return null;
+
     const payloadBytes = decodeBase64Url(parts[1]);
     const payload = JSON.parse(new TextDecoder().decode(payloadBytes));
     if (!payload || typeof payload !== 'object' || !payload.sub) return null;
@@ -42,27 +44,30 @@ async function verifyJwtAndExtractPayload(rawToken: string | undefined | null): 
     const nowSeconds = Math.floor(Date.now() / 1000);
     if (nowSeconds >= payload.exp) return null;
 
-    // Verify HS256 cryptographic signature when JWT_SECRET is configured in Edge runtime
-    const secret = process.env.JWT_SECRET;
-    if (secret) {
-      const encoder = new TextEncoder();
-      const key = await crypto.subtle.importKey(
-        'raw',
-        toArrayBuffer(encoder.encode(secret)),
-        { name: 'HMAC', hash: 'SHA-256' },
-        false,
-        ['verify']
-      );
-      const signatureBytes = decodeBase64Url(parts[2]);
-      const dataBytes = encoder.encode(`${parts[0]}.${parts[1]}`);
-      const verified = await crypto.subtle.verify(
-        'HMAC',
-        key,
-        signatureBytes.buffer,
-        toArrayBuffer(dataBytes)
-      );
-      if (!verified) return null;
+    // Fail-closed in production when JWT_SECRET is absent; verify HS256 cryptographic signature
+    const secret = process.env.JWT_SECRET?.trim();
+    if (!secret) {
+      if (process.env.NODE_ENV === 'production') return null;
+      return payload;
     }
+
+    const encoder = new TextEncoder();
+    const key = await crypto.subtle.importKey(
+      'raw',
+      toArrayBuffer(encoder.encode(secret)),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['verify']
+    );
+    const signatureBytes = decodeBase64Url(parts[2]);
+    const dataBytes = encoder.encode(`${parts[0]}.${parts[1]}`);
+    const verified = await crypto.subtle.verify(
+      'HMAC',
+      key,
+      signatureBytes.buffer,
+      toArrayBuffer(dataBytes)
+    );
+    if (!verified) return null;
 
     return payload;
   } catch {
@@ -82,6 +87,10 @@ export async function middleware(request: NextRequest) {
 
   const isAuthRoute = pathname === '/login' || pathname === '/signup' || pathname === '/register';
   const isProtectedRoute = pathname.startsWith('/profile') || pathname.startsWith('/admin');
+
+  if (isAuthenticated && pathname.startsWith('/admin') && payload?.is_admin !== true) {
+    return NextResponse.redirect(new URL('/', request.url));
+  }
 
   if (isAuthenticated && isAuthRoute) {
     return NextResponse.redirect(new URL('/', request.url));
@@ -119,5 +128,3 @@ export const config = {
     '/register',
   ],
 };
-
-export { SAFE_YT_ID };

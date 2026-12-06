@@ -23,7 +23,8 @@ let initPromise: Promise<void> | null = null;
 
 function clearProfileCookie() {
   if (typeof document !== 'undefined') {
-    document.cookie = 'profile_id=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax';
+    const sec = typeof window !== 'undefined' && window.location.protocol === 'https:' ? '; Secure; SameSite=None' : '; SameSite=Lax';
+    document.cookie = `profile_id=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT${sec}`;
   }
 }
 
@@ -47,7 +48,8 @@ export const useUserStore = create<UserState>((set, get) => ({
           : null;
         const hasCookieToken = typeof document !== 'undefined' &&
           (document.cookie.includes('nightcast_token=') || document.cookie.includes('access_token='));
-        if (!storedToken && !hasCookieToken) {
+        const hasSessionMarker = typeof window !== 'undefined' && localStorage.getItem('nightcast_logged_in') === '1';
+        if (!storedToken && !hasCookieToken && !hasSessionMarker) {
           set({ user: null, activeProfile: null, profiles: [], settings: null, loading: false, initialized: true });
           return;
         }
@@ -107,7 +109,8 @@ export const useUserStore = create<UserState>((set, get) => ({
     if (profile) {
       localStorage.setItem('active_profile', JSON.stringify(profile));
       if (typeof document !== 'undefined') {
-        document.cookie = `profile_id=${profile.id}; path=/; max-age=31536000; SameSite=Lax`;
+        const sec = typeof window !== 'undefined' && window.location.protocol === 'https:' ? '; Secure; SameSite=None' : '; SameSite=Lax';
+        document.cookie = `profile_id=${profile.id}; path=/; max-age=31536000${sec}`;
       }
       set({ activeProfile: profile });
 

@@ -13,7 +13,7 @@ import { DetailsSkeleton } from '../../../components/shared/Skeletons';
 import { TvErrorBoundary } from '../../../components/shared/ErrorBoundaries';
 import MovieRow from '../../../components/shared/MovieRow';
 import EpisodeCard from '../../../components/shared/EpisodeCard';
-import { Play, Star, Bookmark, BookmarkCheck, Clock, Calendar, Languages, Send, Sparkles, RotateCcw, Tv, Plus, Check, Clapperboard, Download, Share2, X, ListOrdered, Blend } from 'lucide-react';
+import { Play, Star, Bookmark, BookmarkCheck, Clock, Calendar, Languages, Send, Sparkles, RotateCcw, Tv, Plus, Check, Clapperboard, Share2, X, ListOrdered, Blend } from 'lucide-react';
 
 function TvDetailsPage() {
   const router = useRouter();
@@ -67,13 +67,15 @@ function TvDetailsPage() {
     enabled: !!id
   });
 
-  const isFavorite = favorites.some(fav => fav.media_id === id);
+  const isFavorite = favorites.some(
+    (fav) => String(fav.media_id) === String(id) && (!fav.media_type || fav.media_type === 'tv')
+  );
 
   const toggleFavoriteMutation = useMutation({
     mutationFn: () => {
       const headers: Record<string, string> = activeProfile ? { 'X-Profile-ID': activeProfile.id } : {};
       if (isFavorite) {
-        return apiFetch(`/api/user/favorites/${id}`, { method: 'DELETE', headers });
+        return apiFetch(`/api/user/favorites/${id}?media_type=tv`, { method: 'DELETE', headers });
       } else {
         return apiFetch('/api/user/favorites', {
           method: 'POST', headers,
@@ -304,18 +306,6 @@ function TvDetailsPage() {
                 </button>
               )}
 
-              {/* Download */}
-              <a
-                href={`https://web.screenscape.fun/download/tv/${id}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                title="Download Options"
-                aria-label="Download Options"
-                className="w-12 h-12 rounded-2xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 backdrop-blur-xl flex items-center justify-center text-white transition-all cursor-pointer active:scale-95 shadow-[inset_0_1px_1px_rgba(255,255,255,0.15)]"
-              >
-                <Download className="w-5 h-5 text-white/90" />
-              </a>
-
               {/* Share */}
               <button
                 onClick={handleShare}
@@ -385,7 +375,7 @@ function TvDetailsPage() {
 
       {/* Toast Notification */}
       {toastMessage && (
-        <div className="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-xl bg-white text-black font-semibold text-xs shadow-2xl flex items-center gap-2">
+        <div className="fixed bottom-24 md:bottom-6 right-4 md:right-6 z-50 px-4 py-2.5 rounded-xl bg-white text-black font-semibold text-xs shadow-2xl flex items-center gap-2">
           <Check className="w-4 h-4 text-emerald-600" />
           <span>{toastMessage}</span>
         </div>
@@ -462,7 +452,7 @@ function TvDetailsPage() {
       )}
 
       {/* Official Preview */}
-      {trailerKey && (
+      {getSafeYouTubeKey(trailerKey) && (
         <section className="max-w-7xl mx-auto px-6 md:px-12 mt-20">
           <div className="flex items-center gap-3 mb-6">
             <div className="h-5 w-1.5 rounded-full bg-gradient-to-b from-[#A4C8E1] to-[#39AEA9] shadow-[0_0_10px_rgba(57,174,169,0.7)]" />
@@ -473,7 +463,7 @@ function TvDetailsPage() {
           </div>
           <div className="relative w-full aspect-video rounded-3xl overflow-hidden border border-white/[0.15] bg-[#0B131B]/70 backdrop-blur-3xl shadow-[inset_0_1px_1px_rgba(255,255,255,0.15),0_25px_60px_rgba(0,0,0,0.9)]">
             <iframe
-              src={`https://www.youtube.com/embed/${trailerKey}?autoplay=0&mute=1&controls=1`}
+              src={`https://www.youtube-nocookie.com/embed/${getSafeYouTubeKey(trailerKey)}?autoplay=0&mute=1&controls=1`}
               title="Official Trailer"
               className="absolute top-0 left-0 w-full h-full"
               frameBorder="0"

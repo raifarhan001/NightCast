@@ -93,47 +93,62 @@ class StreamExtractor:
         language_pref: Optional[str] = None
     ) -> Dict[str, Any]:
         """Main entry point. Resolves direct HLS streams, parses audio track metadata, and provides iframe fallbacks."""
-        cache_key = f"streams:v30:{media_type}:{tmdb_id}:{season}:{episode}:{language_pref or 'all'}"
+        cache_key = f"streams:v31:{media_type}:{tmdb_id}:{season}:{episode}"
         cached = await redis_cache.get(cache_key)
         if cached:
             logger.info(f"Cache hit for {cache_key}")
             return cached
 
         if media_type == "movie":
+            s_vidprime = f"https://vidprime.top/movie/{tmdb_id}?theme=39AEA9"
             s_vidbolt = f"https://vidbolt.st/movie/{tmdb_id}?theme=39AEA9"
             s_screenscape = f"https://web.screenscape.fun/embed?tmdb={tmdb_id}&type=movie&lan=hindi"
             s_vidstuck = f"https://vidstuck.cc/embed/movie/{tmdb_id}?color=39AEA9&branding=NightCast"
         elif media_type == "anime":
+            s_vidprime = f"https://vidprime.top/tv/{tmdb_id}/1/{episode}?theme=39AEA9"
             s_vidbolt = f"https://vidbolt.st/anime/{tmdb_id}/{episode}?theme=39AEA9"
             s_screenscape = f"https://web.screenscape.fun/embed?tmdb={tmdb_id}&type=tv&s=1&e={episode}&lan=hindi"
             s_vidstuck = f"https://vidstuck.cc/embed/tv/{tmdb_id}/1/{episode}?color=39AEA9&branding=NightCast&nextEpisode=true&episodeSelector=true&autoplayNextEpisode=true&overlay=true"
         else:
+            s_vidprime = f"https://vidprime.top/tv/{tmdb_id}/{season}/{episode}?theme=39AEA9"
             s_vidbolt = f"https://vidbolt.st/tv/{tmdb_id}/{season}/{episode}?theme=39AEA9"
             s_screenscape = f"https://web.screenscape.fun/embed?tmdb={tmdb_id}&type=tv&s={season}&e={episode}&lan=hindi"
             s_vidstuck = f"https://vidstuck.cc/embed/tv/{tmdb_id}/{season}/{episode}?color=39AEA9&branding=NightCast&nextEpisode=true&episodeSelector=true&autoplayNextEpisode=true&overlay=true"
 
         all_servers = [
             {
-                "id": "vidbolt",
-                "name": "Server 1 (VidBolt)",
-                "url": s_vidbolt,
+                "id": "vidprime",
+                "name": "Server 1 (VidPrime • Ad-Free)",
+                "url": s_vidprime,
                 "type": "iframe",
+                "sandbox_safe": True,
                 "language": "en",
-                "language_name": "VidBolt (Main Server)"
+                "language_name": "VidPrime (Popup-Shielded)"
             },
             {
                 "id": "screenscape",
                 "name": "Server 2 (Dubbed)",
                 "url": s_screenscape,
                 "type": "iframe",
+                "sandbox_safe": False,
                 "language": "hi",
                 "language_name": "ScreenScape (Hindi Dubbed)"
             },
             {
+                "id": "vidbolt",
+                "name": "Server 3 (VidBolt)",
+                "url": s_vidbolt,
+                "type": "iframe",
+                "sandbox_safe": False,
+                "language": "en",
+                "language_name": "VidBolt"
+            },
+            {
                 "id": "vidstuck",
-                "name": "Server 3 (VidStuck)",
+                "name": "Server 4 (VidStuck)",
                 "url": s_vidstuck,
                 "type": "iframe",
+                "sandbox_safe": False,
                 "language": "en",
                 "language_name": "VidStuck"
             }

@@ -93,7 +93,6 @@ def update_progress(
             (models.ContinueWatching.media_id == clean_id) | (models.ContinueWatching.media_id == str(payload.id)),
             models.ContinueWatching.id != new_cw.id,
         ).delete(synchronize_session=False)
-    db.commit()
 
     # Log into watch history when content was engaged with (>= 1.5% or >= 25s) or ended/skipped
     if prog_val >= 1.5 or curr_val >= 25.0 or payload.event in ("ended", "skipped"):
@@ -125,7 +124,6 @@ def update_progress(
                 watched_at=now_utc,
             )
             db.add(history_entry)
-        db.commit()
 
     # Handle completion (progress >= 90% or ended/skipped event)
     is_completed = (
@@ -175,7 +173,6 @@ def update_progress(
                     updated_at=now_utc,
                 )
                 db.add(next_cw)
-            db.commit()
         else:
             cw_delete_query = db.query(models.ContinueWatching).filter(
                 models.ContinueWatching.profile_id == active_profile.id,
@@ -191,8 +188,8 @@ def update_progress(
                     (models.ContinueWatching.season.is_(None)) | (models.ContinueWatching.season == 0)
                 )
             cw_delete_query.delete(synchronize_session=False)
-            db.commit()
 
+    db.commit()
     return {"status": "success"}
 
 

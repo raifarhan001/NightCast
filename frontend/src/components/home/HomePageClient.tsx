@@ -56,9 +56,10 @@ function HomePageContent({ initialFeed }: { initialFeed?: any }) {
 
   React.useEffect(() => {
     setIsMounted(true);
-    const refreshList = () => {
+    const refreshList = (event?: Event) => {
       setLocalContinueWatching(getContinueWatchingList(activeProfile?.id));
-      if (activeProfile) {
+      const detail = (event as CustomEvent<{ fromSync?: boolean }> | undefined)?.detail;
+      if (event && !detail?.fromSync && activeProfile) {
         queryClient.invalidateQueries({ queryKey: ["continue-watching", activeProfile.id] });
       }
     };

@@ -1,6 +1,10 @@
 import asyncio
+import hashlib
+import hmac
 import json
+import math
 import secrets
+import weakref
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Set
 
@@ -9,6 +13,7 @@ from sqlalchemy.orm import Session
 
 import models
 import schemas
+from config import settings
 from database import SessionLocal, get_db
 from services.redis_service import redis_cache
 
@@ -18,8 +23,21 @@ _ROOM_TTL_HOURS = 24
 _PARTICIPANT_STALE_SECONDS = 90
 _REACTION_TTL_SECONDS = 12
 _MAX_MESSAGES = 60
-_ROOM_LOCKS: Dict[str, asyncio.Lock] = {}
+_ALLOWED_REACTION_EMOJIS = {"🔥", "😂", "🤯", "💔", "👏", "🍿"}
+_ROOM_LOCKS: "weakref.WeakValueDictionary[str, asyncio.Lock]" = weakref.WeakValueDictionary()
 _WS_ROOMS: Dict[str, Set[WebSocket]] = {}
+
+
+def _member_id(client_id: Optional[str]) -> str:
+    """Derive a non-reversible per-deployment member identifier from a secret client_id."""
+    if not client_id:
+        return ""
+    digest = hmac.new(
+        settings.effective_jwt_secret.encode("utf-8"),
+        str(client_id).encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return digest[:16]
 
 
 async def _publish_room_snapshot(code: str, snapshot: Dict[str, Any]) -> None:
@@ -32,12 +50,16 @@ async def _publish_room_snapshot(code: str, snapshot: Dict[str, Any]) -> None:
     if not sockets:
         return
     payload = json.dumps({"type": "room_state", "room": snapshot})
-    dead: List[WebSocket] = []
-    for ws in sockets:
+
+    async def _send_safe(ws: WebSocket) -> Optional[WebSocket]:
         try:
-            await ws.send_text(payload)
+            await asyncio.wait_for(ws.send_text(payload), timeout=2.0)
+            return None
         except Exception:
-            dead.append(ws)
+            return ws
+
+    results = await asyncio.gather(*(_send_safe(ws) for ws in sockets))
+    dead = [ws for ws in results if ws is not None]
     if dead and clean_code in _WS_ROOMS:
         for ws in dead:
             _WS_ROOMS[clean_code].discard(ws)
@@ -48,11 +70,6 @@ async def _publish_room_snapshot(code: str, snapshot: Dict[str, Any]) -> None:
 def _get_room_lock(code: str) -> asyncio.Lock:
     lock = _ROOM_LOCKS.get(code)
     if lock is None:
-        if len(_ROOM_LOCKS) > 512:
-            # Prune unlocked stale entries to keep memory bounded
-            stale = [k for k, v in _ROOM_LOCKS.items() if not v.locked()][:256]
-            for k in stale:
-                _ROOM_LOCKS.pop(k, None)
         lock = asyncio.Lock()
         _ROOM_LOCKS[code] = lock
     return lock
@@ -101,7 +118,35 @@ def _prune_reactions(reactions: List[Dict[str, Any]], now: datetime) -> List[Dic
     return [r for r in reactions if isinstance(r, dict) and float(r.get("ts", 0)) >= cutoff][-20:]
 
 
-def _serialize_room(room: models.WatchPartyRoom) -> Dict[str, Any]:
+def _public_participants(participants: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [
+        {
+            "member_id": _member_id(p.get("client_id")),
+            "name": p.get("name", "Viewer"),
+            "is_host": bool(p.get("is_host")),
+            "last_seen": p.get("last_seen"),
+        }
+        for p in participants
+        if isinstance(p, dict) and p.get("client_id")
+    ]
+
+
+def _public_messages(messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    return [
+        {
+            "id": m.get("id"),
+            "member_id": _member_id(m.get("client_id")),
+            "sender": m.get("sender", "Viewer"),
+            "text": m.get("text", ""),
+            "kind": m.get("kind", "chat"),
+            "created_at": m.get("created_at"),
+        }
+        for m in messages
+        if isinstance(m, dict)
+    ]
+
+
+def _serialize_room(room: models.WatchPartyRoom, viewer_client_id: Optional[str] = None) -> Dict[str, Any]:
     now = _utc_now()
     participants = _prune_participants(_loads(room.participants_json, []), now)
     messages = _loads(room.messages_json, [])[-_MAX_MESSAGES:]
@@ -112,7 +157,7 @@ def _serialize_room(room: models.WatchPartyRoom) -> Dict[str, Any]:
     elapsed = max(0.0, (now - updated_at).total_seconds())
     estimated_pos = base_pos + elapsed if room.is_playing else base_pos
 
-    return {
+    payload: Dict[str, Any] = {
         "code": room.code,
         "media_id": room.media_id,
         "media_type": room.media_type,
@@ -122,18 +167,22 @@ def _serialize_room(room: models.WatchPartyRoom) -> Dict[str, Any]:
         "season": int(room.season or 1),
         "episode": int(room.episode or 1),
         "host_name": room.host_name,
-        "host_client_id": room.host_client_id,
+        "host_member_id": _member_id(room.host_client_id),
         "is_playing": bool(room.is_playing),
         "position_seconds": round(base_pos, 2),
         "estimated_position_seconds": round(estimated_pos, 2),
         "playback_updated_at": updated_at.isoformat(),
         "revision": int(room.revision or 1),
-        "participants": participants,
-        "messages": messages,
+        "participants": _public_participants(participants),
+        "messages": _public_messages(messages),
         "reactions": reactions,
         "expires_at": _as_utc(room.expires_at).isoformat() if room.expires_at else None,
         "server_now": now.isoformat(),
     }
+    if viewer_client_id:
+        payload["viewer_member_id"] = _member_id(viewer_client_id)
+        payload["is_host"] = bool(viewer_client_id == room.host_client_id)
+    return payload
 
 
 def _get_active_room(db: Session, code: str) -> models.WatchPartyRoom:
@@ -231,7 +280,7 @@ async def create_watch_party(payload: schemas.WatchPartyCreate, db: Session = De
     room = await asyncio.to_thread(_create_sync)
     snapshot = _serialize_room(room)
     await _publish_room_snapshot(code, snapshot)
-    return snapshot
+    return _serialize_room(room, viewer_client_id=payload.client_id)
 
 
 @router.get("/{code}")
@@ -268,10 +317,10 @@ async def get_watch_party(
                     "revision": int(room.revision or 1),
                     "is_playing": bool(room.is_playing),
                     "estimated_position_seconds": round(est, 2),
-                    "participants": _prune_participants(_loads(room.participants_json, []), now),
+                    "participants": _public_participants(_prune_participants(_loads(room.participants_json, []), now)),
                     "server_now": now.isoformat(),
                 }
-            return _serialize_room(room)
+            return _serialize_room(room, viewer_client_id=client_id.strip() or None)
 
         return await asyncio.to_thread(_read_sync)
 
@@ -310,16 +359,26 @@ async def join_watch_party(code: str, payload: schemas.WatchPartyJoin, db: Sessi
 
         snapshot = await asyncio.to_thread(_join_sync)
         await _publish_room_snapshot(code, snapshot)
-        return snapshot
+        return {**snapshot, "viewer_member_id": _member_id(payload.client_id), "is_host": snapshot["host_member_id"] == _member_id(payload.client_id)}
 
 
 @router.post("/{code}/sync")
 async def sync_watch_party(code: str, payload: schemas.WatchPartySync, db: Session = Depends(get_db)):
+    if not math.isfinite(payload.position_seconds):
+        raise HTTPException(status_code=400, detail="Invalid playback position")
     lock = _get_room_lock(code.strip())
     async with lock:
         def _sync_state() -> Dict[str, Any]:
             room = _get_active_room(db, code)
             now = _utc_now()
+            participants = _prune_participants(_loads(room.participants_json, []), now)
+            is_member = payload.client_id == room.host_client_id or any(
+                p.get("client_id") == payload.client_id for p in participants
+            )
+            if not is_member:
+                raise HTTPException(status_code=403, detail="Join the Watch Party before syncing playback")
+            if payload.event == "episode" and payload.client_id != room.host_client_id:
+                raise HTTPException(status_code=403, detail="Only the room host can change episodes")
             actor = (payload.sender_name or room.host_name or "Viewer").strip()
 
             room.is_playing = payload.is_playing
@@ -362,7 +421,7 @@ async def sync_watch_party(code: str, payload: schemas.WatchPartySync, db: Sessi
 
         snapshot = await asyncio.to_thread(_sync_state)
         await _publish_room_snapshot(code, snapshot)
-        return snapshot
+        return {**snapshot, "viewer_member_id": _member_id(payload.client_id), "is_host": snapshot["host_member_id"] == _member_id(payload.client_id)}
 
 
 @router.post("/{code}/chat")
@@ -465,22 +524,36 @@ def _ws_read_room_snapshot(clean_code: str) -> Optional[Dict[str, Any]]:
 def _ws_apply_action(clean_code: str, msg: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     action = str(msg.get("action") or "").strip().lower()
     client_id = str(msg.get("client_id") or "").strip()
-    if not client_id:
+    if len(client_id) < 4 or len(client_id) > 80:
         return None
     db = SessionLocal()
     try:
         room = _get_active_room(db, clean_code)
         now = _utc_now()
+        participants = _prune_participants(_loads(room.participants_json, []), now)
+        is_member = client_id == room.host_client_id or any(
+            p.get("client_id") == client_id for p in participants
+        )
         if action == "sync":
-            actor = (str(msg.get("sender_name") or room.host_name or "Viewer")).strip()
+            if not is_member:
+                return None
+            event = str(msg.get("event") or "sync")
+            if event == "episode" and client_id != room.host_client_id:
+                return None
+            try:
+                raw_pos = float(msg.get("position_seconds") or 0.0)
+            except (TypeError, ValueError):
+                return None
+            if not math.isfinite(raw_pos):
+                return None
+            actor = (str(msg.get("sender_name") or room.host_name or "Viewer")).strip()[:40] or "Viewer"
             room.is_playing = bool(msg.get("is_playing", True))
-            room.position_seconds = max(0.0, float(msg.get("position_seconds") or 0.0))
+            room.position_seconds = max(0.0, min(86400.0, raw_pos))
             room.playback_updated_at = now
             if msg.get("season") is not None:
-                room.season = max(1, int(msg["season"]))
+                room.season = max(1, min(200, int(msg["season"])))
             if msg.get("episode") is not None:
-                room.episode = max(1, int(msg["episode"]))
-            event = str(msg.get("event") or "sync")
+                room.episode = max(1, min(2000, int(msg["episode"])))
             if event != "heartbeat":
                 messages = _loads(room.messages_json, [])
                 mins = int(room.position_seconds // 60)
@@ -511,7 +584,7 @@ def _ws_apply_action(clean_code: str, msg: Dict[str, Any]) -> Optional[Dict[str,
                 return None
             sender = (str(msg.get("sender") or "Viewer")).strip()[:40] or "Viewer"
             participants, _ = _touch_participant(
-                _loads(room.participants_json, []),
+                participants,
                 client_id,
                 sender,
                 client_id == room.host_client_id,
@@ -533,8 +606,8 @@ def _ws_apply_action(clean_code: str, msg: Dict[str, Any]) -> Optional[Dict[str,
             db.refresh(room)
             return _serialize_room(room)
         if action == "react":
-            emoji = str(msg.get("emoji") or "").strip()[:16]
-            if not emoji:
+            emoji = str(msg.get("emoji") or "").strip()
+            if emoji not in _ALLOWED_REACTION_EMOJIS:
                 return None
             reactions = _prune_reactions(_loads(room.reactions_json, []), now)
             reactions.append({
@@ -569,7 +642,7 @@ async def watch_party_websocket(websocket: WebSocket, code: str):
         await websocket.send_text(json.dumps({"type": "room_state", "room": initial}))
 
         while True:
-            raw = await websocket.receive_text()
+            raw = await asyncio.wait_for(websocket.receive_text(), timeout=120.0)
             try:
                 msg = json.loads(raw)
             except Exception:
@@ -583,8 +656,8 @@ async def watch_party_websocket(websocket: WebSocket, code: str):
             lock = _get_room_lock(clean_code)
             async with lock:
                 snapshot = await asyncio.to_thread(_ws_apply_action, clean_code, msg)
-            if snapshot is not None:
-                await _publish_room_snapshot(clean_code, snapshot)
+                if snapshot is not None:
+                    await _publish_room_snapshot(clean_code, snapshot)
     except WebSocketDisconnect:
         pass
     except Exception:

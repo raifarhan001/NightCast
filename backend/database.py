@@ -23,6 +23,7 @@ def get_db_engine():
                 pool_size=10,
                 max_overflow=5,
                 pool_pre_ping=True,
+                pool_recycle=1800,
                 connect_args={"connect_timeout": 3},
             )
             # Test connection eagerly so we fail-fast and fallback to SQLite if host is unreachable
@@ -120,19 +121,20 @@ def init_db():
         inspector = inspect(engine)
         ts_type = "DATETIME" if is_sqlite else "TIMESTAMPTZ"
         index_statements = [
+            "CREATE INDEX IF NOT EXISTS ix_users_email_lower ON users (LOWER(email))",
             "CREATE INDEX IF NOT EXISTS ix_profiles_user_id ON profiles (user_id)",
-            "CREATE INDEX IF NOT EXISTS ix_continue_watching_profile_id ON continue_watching (profile_id)",
+            "CREATE INDEX IF NOT EXISTS ix_continue_watching_profile_updated ON continue_watching (profile_id, updated_at DESC)",
             "CREATE INDEX IF NOT EXISTS ix_continue_watching_media_id ON continue_watching (media_id)",
-            "CREATE INDEX IF NOT EXISTS ix_continue_watching_updated_at ON continue_watching (updated_at)",
-            "CREATE INDEX IF NOT EXISTS ix_favorites_profile_id ON favorites (profile_id)",
+            "CREATE INDEX IF NOT EXISTS ix_favorites_profile_created ON favorites (profile_id, created_at DESC)",
             "CREATE INDEX IF NOT EXISTS ix_favorites_media_id ON favorites (media_id)",
-            "CREATE INDEX IF NOT EXISTS ix_watch_history_profile_id ON watch_history (profile_id)",
+            "CREATE INDEX IF NOT EXISTS ix_watch_history_profile_watched ON watch_history (profile_id, watched_at DESC)",
             "CREATE INDEX IF NOT EXISTS ix_watch_history_media_id ON watch_history (media_id)",
-            "CREATE INDEX IF NOT EXISTS ix_watch_history_watched_at ON watch_history (watched_at)",
             "CREATE INDEX IF NOT EXISTS ix_reviews_profile_id ON reviews (profile_id)",
-            "CREATE INDEX IF NOT EXISTS ix_reviews_media_id ON reviews (media_id)",
+            "CREATE INDEX IF NOT EXISTS ix_reviews_media_created ON reviews (media_type, media_id, created_at DESC)",
             "CREATE INDEX IF NOT EXISTS ix_blend_sessions_creator_profile_id ON blend_sessions (creator_profile_id)",
             "CREATE INDEX IF NOT EXISTS ix_blend_sessions_partner_profile_id ON blend_sessions (partner_profile_id)",
+            "CREATE INDEX IF NOT EXISTS ix_blend_sessions_expires_at ON blend_sessions (expires_at)",
+            "CREATE INDEX IF NOT EXISTS ix_watch_party_rooms_expires_at ON watch_party_rooms (expires_at)",
         ]
 
         with engine.connect() as conn:

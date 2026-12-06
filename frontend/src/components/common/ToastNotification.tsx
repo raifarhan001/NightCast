@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import { AnimatePresence, m } from "framer-motion";
 import { Check, Bookmark, AlertCircle, X } from "lucide-react";
 
 export interface ToastAction {
@@ -32,12 +32,14 @@ export function triggerToast(
 
 export default function ToastNotification() {
   const [toasts, setToasts] = useState<ToastData[]>([]);
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   const removeToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
   useEffect(() => {
+    const timers = timersRef.current;
     const handleToastEvent = (event: Event) => {
       const customEvent = event as CustomEvent<{
         message: string;
@@ -55,13 +57,19 @@ export default function ToastNotification() {
 
       setToasts((prev) => [...prev.slice(-2), newToast]);
 
-      setTimeout(() => {
+      const timerId = setTimeout(() => {
+        timers.delete(timerId);
         removeToast(newToast.id);
       }, newToast.action ? 5500 : 3500);
+      timers.add(timerId);
     };
 
     window.addEventListener("nightcast:toast", handleToastEvent);
-    return () => window.removeEventListener("nightcast:toast", handleToastEvent);
+    return () => {
+      window.removeEventListener("nightcast:toast", handleToastEvent);
+      timers.forEach((timerId) => clearTimeout(timerId));
+      timers.clear();
+    };
   }, [removeToast]);
 
   return (
@@ -77,7 +85,7 @@ export default function ToastNotification() {
           const isError = t.type === "error";
 
           return (
-            <motion.div
+            <m.div
               key={t.id}
               initial={{ opacity: 0, y: 16, scale: 0.92 }}
               animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -123,7 +131,7 @@ export default function ToastNotification() {
               >
                 <X className="w-3.5 h-3.5" />
               </button>
-            </motion.div>
+            </m.div>
           );
         })}
       </AnimatePresence>

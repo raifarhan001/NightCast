@@ -201,7 +201,7 @@ async function _runSyncUserDataWithCloud(profileId?: string): Promise<void> {
     }
 
     // 6. Dispatch events to notify UI across all components
-    window.dispatchEvent(new CustomEvent('nightcast:progress-update', { detail: { profileId } }));
+    window.dispatchEvent(new CustomEvent('nightcast:progress-update', { detail: { profileId, fromSync: true } }));
     window.dispatchEvent(new CustomEvent('nightcast:watchlist-update'));
   } catch (err) {
     console.error('Failed to synchronize user data with cloud:', err);

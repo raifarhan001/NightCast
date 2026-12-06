@@ -119,6 +119,14 @@ class ReviewCreate(BaseModel):
     rating: float = Field(..., ge=0.0, le=10.0)
     review_text: Optional[str] = Field(None, max_length=2000)
 
+    @field_validator("media_id")
+    @classmethod
+    def _clean_media_id(cls, v: str) -> str:
+        clean = v.strip()
+        if not clean:
+            raise ValueError("media_id cannot be blank")
+        return clean
+
 
 class ReviewResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -150,6 +158,14 @@ class ProgressUpdatePayload(BaseModel):
     title: Optional[str] = Field(None, max_length=240)
     poster_path: Optional[str] = Field(None, alias="posterPath", max_length=512)
     backdrop_path: Optional[str] = Field(None, alias="backdropPath", max_length=512)
+
+    @field_validator("id")
+    @classmethod
+    def _validate_progress_id(cls, v: Union[str, int]) -> Union[str, int]:
+        clean = str(v).strip()
+        if not clean or len(clean) > 64:
+            raise ValueError("id must be a non-empty identifier")
+        return clean
 
 
 class ContinueWatchingResponse(BaseModel):
@@ -189,6 +205,18 @@ class AISeedItem(BaseModel):
     media_type: Optional[Literal["movie", "tv"]] = "movie"
     title: str = Field(..., min_length=1, max_length=160)
     poster_path: Optional[str] = Field(None, max_length=512)
+
+    @field_validator("id")
+    @classmethod
+    def _validate_seed_id(cls, v: Optional[Union[str, int]]) -> Optional[str]:
+        if v is None:
+            return None
+        clean = str(v).strip()
+        if not clean:
+            return None
+        if not clean.isdigit() or len(clean) > 12:
+            raise ValueError("seed id must be numeric")
+        return clean
 
 
 class MoodMatchRequest(BaseModel):

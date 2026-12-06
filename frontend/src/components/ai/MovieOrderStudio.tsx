@@ -21,7 +21,7 @@ import {
   Sparkles,
   Star,
 } from "lucide-react";
-import { AISeedInput, fetchMovieOrder, MovieOrderEntry } from "../../lib/api";
+import { apiFetch, AISeedInput, fetchMovieOrder, MovieOrderEntry } from "../../lib/api";
 import { ImageService } from "../../lib/ImageService";
 import { useUserStore } from "../../store/userStore";
 import {
@@ -148,9 +148,27 @@ export default function MovieOrderStudio() {
         },
         activeProfileId
       );
+      if (activeProfileId) {
+        apiFetch("/api/v1/user/favorites", {
+          method: "POST",
+          headers: { "X-Profile-ID": activeProfileId },
+          body: JSON.stringify({
+            media_id: cleanId,
+            media_type: itemType,
+            title,
+            poster_path: entry.poster_path || "",
+          }),
+        }).catch(() => {});
+      }
       triggerToast(`Added "${title}" to Watchlist`, "success");
     } else {
       removeLocalWatchlistItem(cleanId, activeProfileId);
+      if (activeProfileId) {
+        apiFetch(`/api/v1/user/favorites/${cleanId}?media_type=${itemType}`, {
+          method: "DELETE",
+          headers: { "X-Profile-ID": activeProfileId },
+        }).catch(() => {});
+      }
       triggerToast(`Removed "${title}" from Watchlist`, "info");
     }
   };

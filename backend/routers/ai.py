@@ -368,6 +368,16 @@ async def join_blend_invite(
         if not partner_seeds:
             raise HTTPException(status_code=400, detail="Pick at least 1 movie or TV show to blend with")
 
+        # Atomically claim the invite before invoking Gemini to prevent concurrent double-execution
+        claimed = (
+            db.query(models.BlendSession)
+            .filter(models.BlendSession.id == session.id, models.BlendSession.status == "waiting")
+            .update({"status": "processing"}, synchronize_session=False)
+        )
+        db.commit()
+        if claimed != 1:
+            raise HTTPException(status_code=409, detail="This blend invite has already been joined and completed")
+
         creator_seeds = _safe_json_loads(session.creator_seeds_json, [])
         spice = payload.spice if payload.spice is not None else (session.spice_level or 45)
         return session, partner_name, partner_seeds, resolved_partner_id, creator_seeds, spice
@@ -376,19 +386,29 @@ async def join_blend_invite(
         _load_and_resolve
     )
 
-    blend_result = await generate_blend(
-        seeds_a=creator_seeds,
-        seeds_b=partner_seeds,
-        name_a=session.creator_name,
-        name_b=partner_name,
-        spice=spice,
-        media_type=payload.media_type,
-        limit=8,
-    )
+    try:
+        blend_result = await generate_blend(
+            seeds_a=creator_seeds,
+            seeds_b=partner_seeds,
+            name_a=session.creator_name,
+            name_b=partner_name,
+            spice=spice,
+            media_type=payload.media_type,
+            limit=8,
+        )
+    except Exception:
+        def _revert_waiting():
+            db.query(models.BlendSession).filter(
+                models.BlendSession.id == session.id,
+                models.BlendSession.status == "processing",
+            ).update({"status": "waiting"}, synchronize_session=False)
+            db.commit()
+        await asyncio.to_thread(_revert_waiting)
+        raise
 
     def _finalize_session():
         db.refresh(session)
-        if session.status != "waiting":
+        if session.status != "processing":
             raise HTTPException(status_code=409, detail="This blend invite has already been joined and completed")
         session.partner_profile_id = resolved_partner_id
         session.partner_name = partner_name

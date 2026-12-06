@@ -53,13 +53,18 @@ async def lifespan(app: FastAPI):
         logger.warning(f"init_db startup warning: {e}")
 
     async def background_startup():
-        db = SessionLocal()
+        def _seed_sync():
+            db = SessionLocal()
+            try:
+                return populate_mock_embeddings_sync(db)
+            finally:
+                db.close()
+
         try:
-            await populate_mock_embeddings(db)
+            from services.ai_service import populate_mock_embeddings_sync
+            await asyncio.to_thread(_seed_sync)
         except Exception as e:
             logger.warning(f"Background embeddings task warning: {e}")
-        finally:
-            db.close()
 
     asyncio.create_task(warm_up_home_feed_cache())
     asyncio.create_task(background_startup())
@@ -93,9 +98,13 @@ async def global_exception_handler(request: Request, exc: Exception):
             headers=getattr(exc, "headers", None),
         )
     if isinstance(exc, RequestValidationError):
+        sanitized_errors = [
+            {k: v for k, v in err.items() if k != "input"}
+            for err in exc.errors()
+        ]
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            content={"detail": exc.errors()},
+            content={"detail": sanitized_errors},
         )
     logger.error(f"Unhandled Error on {request.url.path}: {exc}", exc_info=True)
     return JSONResponse(
@@ -110,18 +119,28 @@ async def global_exception_handler(request: Request, exc: Exception):
 
 
 def _extract_client_ip(headers: dict[bytes, bytes], client_host: str) -> str:
-    # Prefer platform-verified proxy header on Vercel; avoid blindly trusting spoofable leftmost X-Forwarded-For
-    vercel_ip = headers.get(b"x-vercel-forwarded-for")
-    if vercel_ip:
-        return vercel_ip.decode("latin1").split(",")[0].strip()
-    cf_ip = headers.get(b"cf-connecting-ip")
-    if cf_ip:
-        return cf_ip.decode("latin1").strip()
+    if os.getenv("VERCEL"):
+        vercel_ip = headers.get(b"x-vercel-forwarded-for")
+        if vercel_ip:
+            return vercel_ip.decode("latin1").split(",")[0].strip()
+    if os.getenv("RENDER"):
+        xff = headers.get(b"x-forwarded-for")
+        if xff:
+            # Render appends the real client IP on the right; taking rightmost prevents spoofing
+            parts = [p.strip() for p in xff.decode("latin1").split(",") if p.strip()]
+            if parts:
+                return parts[-1]
+    if headers.get(b"cf-ray") and headers.get(b"cf-connecting-ip"):
+        return headers[b"cf-connecting-ip"].decode("latin1").strip()
+    if client_host in ("127.0.0.1", "::1", "localhost"):
+        real_ip = headers.get(b"x-real-ip")
+        if real_ip:
+            return real_ip.decode("latin1").strip()
     return client_host or "unknown"
 
 
 class PureASGIRateLimitMiddleware:
-    """Zero-buffer pure ASGI rate limiter backed by Redis when available, falling back to process memory."""
+    """Zero-buffer pure ASGI rate limiter backed by Redis when available, falling back to bounded process memory."""
 
     def __init__(self, app: ASGIApp, limit_seconds: int = 60):
         self.app = app
@@ -129,15 +148,21 @@ class PureASGIRateLimitMiddleware:
         self.requests: dict[str, list[float]] = {}
 
     async def _is_rate_limited(self, bucket: str, limit: int) -> bool:
+        try:
+            await redis_cache._ensure_connected()
+        except Exception:
+            pass
         if redis_cache.enabled and redis_cache.client:
             try:
                 key = f"rl:{bucket}"
-                count = await redis_cache.client.incr(key)
-                if count == 1:
-                    await redis_cache.client.expire(key, self.limit_seconds)
+                async with redis_cache.client.pipeline(transaction=True) as pipe:
+                    pipe.incr(key)
+                    pipe.expire(key, self.limit_seconds, nx=True)
+                    res = await pipe.execute()
+                count = int(res[0] or 0)
                 return count > limit
             except Exception:
-                pass
+                redis_cache._mark_disconnected()
 
         now = time.time()
         timestamps = [t for t in self.requests.get(bucket, []) if now - t < self.limit_seconds]
@@ -152,6 +177,10 @@ class PureASGIRateLimitMiddleware:
                 k: ts for k, ts in self.requests.items()
                 if any(now - t < self.limit_seconds for t in ts)
             }
+            if len(self.requests) > 1000:
+                # Hard-cap active buckets to prevent memory exhaustion under spoofed bursts
+                for k in list(self.requests.keys())[: len(self.requests) - 900]:
+                    self.requests.pop(k, None)
         return False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -176,6 +205,18 @@ class PureASGIRateLimitMiddleware:
         elif "/api/v1/user/sync" in path and method == "POST":
             bucket = f"sync:{client_ip}"
             limit = 45
+        elif "/api/v1/user/reviews" in path and method == "POST":
+            bucket = f"review:{client_ip}"
+            limit = 20
+        elif "/api/v1/party/" in path and method in ("GET", "POST"):
+            bucket = f"party:{client_ip}"
+            limit = 90
+        elif "/api/v1/progress/update" in path and method == "POST":
+            bucket = f"progress:{client_ip}"
+            limit = 60
+        elif ("/api/v1/tmdb/search" in path or "/streams" in path) and method == "GET":
+            bucket = f"tmdb:{client_ip}"
+            limit = 60
 
         if bucket and await self._is_rate_limited(bucket, limit):
             body = b'{"detail": "Rate limit exceeded. Please wait a moment before retrying."}'
@@ -202,7 +243,7 @@ class PureASGISecurityHeadersMiddleware:
         b"style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         b"img-src 'self' data: https://images.unsplash.com https://image.tmdb.org; "
         b"font-src 'self' https://fonts.gstatic.com; "
-        b"frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://vidbolt.st https://web.screenscape.fun https://vidstuck.cc; "
+        b"frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://vidprime.top https://vidbolt.st https://web.screenscape.fun https://vidstuck.cc; "
         b"frame-ancestors 'self'; "
         b"object-src 'none'; "
         b"base-uri 'self'; "
@@ -226,6 +267,8 @@ class PureASGISecurityHeadersMiddleware:
                     (b"referrer-policy", b"strict-origin-when-cross-origin"),
                     (b"content-security-policy", self.CSP),
                 ])
+                if settings.is_production:
+                    headers.append((b"strict-transport-security", b"max-age=31536000; includeSubDomains"))
                 message["headers"] = headers
             await send(message)
 
@@ -238,15 +281,19 @@ app.add_middleware(PureASGISecurityHeadersMiddleware)
 cors_env_origins = os.getenv("CORS_ORIGINS", settings.CORS_ORIGINS or "")
 EXTRA_ORIGINS = [o.strip() for o in cors_env_origins.split(",") if o.strip()]
 
-ALLOWED_ORIGINS = [
+DEV_ORIGINS = [
     "http://localhost:3000",
     "http://127.0.0.1:3000",
     "http://localhost:8000",
     "http://127.0.0.1:8000",
     "http://localhost:8001",
     "http://127.0.0.1:8001",
-    "https://night-cast.vercel.app",
-] + EXTRA_ORIGINS
+]
+ALLOWED_ORIGINS = (
+    (["https://night-cast.vercel.app"] + EXTRA_ORIGINS)
+    if settings.is_production
+    else (DEV_ORIGINS + ["https://night-cast.vercel.app"] + EXTRA_ORIGINS)
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -295,6 +342,16 @@ def health_check(
     except (AttributeError, OSError):
         cpu_load = "N/A"
 
+    mem_usage = "N/A"
+    try:
+        if os.path.exists("/proc/self/statm"):
+            with open("/proc/self/statm", "r", encoding="utf-8") as f:
+                rss_pages = int(f.read().split()[1])
+            rss_mb = (rss_pages * os.sysconf("SC_PAGE_SIZE")) / (1024 * 1024)
+            mem_usage = f"{round(rss_mb, 1)} MB"
+    except Exception:
+        mem_usage = "N/A"
+
     return {
         "status": "healthy" if db_status == "healthy" else "degraded",
         "timestamp": time.time(),
@@ -315,6 +372,7 @@ def health_check(
         },
         "system": {
             "cpu_utilization": cpu_load,
+            "memory_usage": mem_usage,
         },
     }
 

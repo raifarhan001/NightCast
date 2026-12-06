@@ -185,13 +185,15 @@ export function setStoredToken(token: string | null): void {
     if (token) {
       localStorage.setItem(TOKEN_KEY, token);
       localStorage.setItem('nightcast_access_token', token);
+      localStorage.setItem('nightcast_logged_in', '1');
       // Synchronize client-side cookies so Next.js Edge Middleware and server can see it immediately
       document.cookie = `nightcast_token=${encodeURIComponent(token)}; path=/; max-age=2592000${sec}`;
-      document.cookie = `access_token=Bearer ${encodeURIComponent(token)}; path=/; max-age=2592000${sec}`;
+      document.cookie = `access_token=${encodeURIComponent(`Bearer ${token}`)}; path=/; max-age=2592000${sec}`;
     } else {
       localStorage.removeItem(TOKEN_KEY);
       localStorage.removeItem('nightcast_access_token');
       localStorage.removeItem('vidking_access_token');
+      localStorage.removeItem('nightcast_logged_in');
       // Expire the cookies across both names
       document.cookie = `nightcast_token=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT${sec}`;
       document.cookie = `access_token=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT${sec}`;
@@ -261,8 +263,10 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}): Pro
     if (response.status === 401 && !cleanEndpoint.includes('/auth/login') && !cleanEndpoint.includes('/auth/register')) {
       setStoredToken(null);
       if (typeof window !== 'undefined') {
+        const sec = window.location.protocol === 'https:' ? '; Secure; SameSite=None' : '; SameSite=Lax';
         localStorage.removeItem('active_profile');
-        document.cookie = 'profile_id=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT; SameSite=Lax';
+        localStorage.removeItem('nightcast_logged_in');
+        document.cookie = `profile_id=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT${sec}`;
         window.dispatchEvent(new CustomEvent('nightcast:auth-expired'));
       }
     }
@@ -572,7 +576,7 @@ export async function getBlendSession(code: string): Promise<any> {
 
 // --- Watch Party Types & Client ---
 export interface WatchPartyParticipant {
-  client_id: string;
+  member_id: string;
   name: string;
   is_host: boolean;
   last_seen: string;
@@ -580,7 +584,7 @@ export interface WatchPartyParticipant {
 
 export interface WatchPartyMessage {
   id: string;
-  client_id: string;
+  member_id: string;
   sender: string;
   text: string;
   kind: 'chat' | 'system';
@@ -604,7 +608,9 @@ export interface WatchPartyRoom {
   season: number;
   episode: number;
   host_name: string;
-  host_client_id: string;
+  host_member_id: string;
+  viewer_member_id?: string;
+  is_host?: boolean;
   is_playing: boolean;
   position_seconds: number;
   estimated_position_seconds: number;

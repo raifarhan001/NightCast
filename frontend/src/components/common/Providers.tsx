@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MotionConfig } from 'framer-motion';
+import { LazyMotion, MotionConfig, domAnimation } from 'framer-motion';
 import { useUserStore } from '../../store/userStore';
 import { getStoredToken } from '../../lib/api';
 
@@ -87,13 +87,15 @@ export default function Providers({ children }: { children: React.ReactNode }) {
   }, [initialize, queryClient]);
 
   return (
-    <MotionConfig reducedMotion="user" transition={{ type: 'spring', stiffness: 320, damping: 30, mass: 0.85 }}>
-      <QueryClientProvider client={queryClient}>
-        <SpatialNavigationProvider>
-          {children}
-          <ToastNotification />
-        </SpatialNavigationProvider>
-      </QueryClientProvider>
-    </MotionConfig>
+    <LazyMotion features={domAnimation}>
+      <MotionConfig reducedMotion="user" transition={{ type: 'spring', stiffness: 320, damping: 30, mass: 0.85 }}>
+        <QueryClientProvider client={queryClient}>
+          <SpatialNavigationProvider>
+            {children}
+            <ToastNotification />
+          </SpatialNavigationProvider>
+        </QueryClientProvider>
+      </MotionConfig>
+    </LazyMotion>
   );
 }

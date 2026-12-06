@@ -135,22 +135,20 @@ export default function SpatialNavigationProvider({
 
   // Deactivate TV Mode automatically if user switches to mouse or touch
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || !isTvMode) return;
 
     let mouseMoveThreshold = 0;
     const handlePointerMove = () => {
       mouseMoveThreshold += 1;
-      if (mouseMoveThreshold > 3 && isTvMode) {
+      if (mouseMoveThreshold > 3) {
         setTvMode(false);
         mouseMoveThreshold = 0;
       }
     };
 
     const handlePointerDown = () => {
-      if (isTvMode) {
-        setTvMode(false);
-        mouseMoveThreshold = 0;
-      }
+      setTvMode(false);
+      mouseMoveThreshold = 0;
     };
 
     window.addEventListener("mousemove", handlePointerMove, { passive: true });

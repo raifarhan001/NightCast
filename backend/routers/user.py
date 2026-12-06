@@ -103,22 +103,43 @@ def sync_user_data(
     active_profile: models.Profile = Depends(auth.get_active_profile),
     db: Session = Depends(get_db),
 ):
+    # Preload profile rows in 2 batched queries to avoid N+1 round trips
+    existing_cw_rows = (
+        db.query(models.ContinueWatching)
+        .filter(models.ContinueWatching.profile_id == active_profile.id)
+        .order_by(models.ContinueWatching.updated_at.desc())
+        .all()
+    )
+    existing_fav_rows = (
+        db.query(models.Favorite)
+        .filter(models.Favorite.profile_id == active_profile.id)
+        .all()
+    )
+
+    def _base_media_id(val: str) -> str:
+        return str(val).split("_s")[0].split("-s")[0].split("_")[0].strip()
+
     # 1. Purge explicitly dismissed items from cloud database so they never resurrect
     dismissed_set = set()
     if payload.dismissed_ids:
         for did in payload.dismissed_ids:
-            clean_d = str(did).split("_s")[0].split("-s")[0].split("_")[0].strip()
+            clean_d = _base_media_id(str(did))
             if clean_d:
                 dismissed_set.add(clean_d)
-                escaped_d = _escape_like(clean_d)
-                db.query(models.ContinueWatching).filter(
-                    models.ContinueWatching.profile_id == active_profile.id,
-                    (models.ContinueWatching.media_id == clean_d)
-                    | (models.ContinueWatching.media_id == str(did))
-                    | (models.ContinueWatching.media_id.like(f"{escaped_d}\\_%", escape="\\"))
-                    | (models.ContinueWatching.media_id.like(f"{escaped_d}-%", escape="\\")),
-                ).delete(synchronize_session=False)
-        db.commit()
+
+    if dismissed_set:
+        remaining_cw = []
+        for cw in existing_cw_rows:
+            if _base_media_id(cw.media_id) in dismissed_set or str(cw.media_id) in dismissed_set:
+                db.delete(cw)
+            else:
+                remaining_cw.append(cw)
+        existing_cw_rows = remaining_cw
+
+    # Index remaining ContinueWatching rows by clean media_id for O(1) lookup
+    cw_by_clean_id: dict[str, list[models.ContinueWatching]] = {}
+    for cw in existing_cw_rows:
+        cw_by_clean_id.setdefault(_base_media_id(cw.media_id), []).append(cw)
 
     # 2. Ingest incoming continue_watching
     if payload.continue_watching:
@@ -126,23 +147,17 @@ def sync_user_data(
             raw_id = str(item.media_id or item.id or "").strip()
             if not raw_id:
                 continue
-            clean_id = raw_id.split("_s")[0].split("-s")[0].split("_")[0].strip()
+            clean_id = _base_media_id(raw_id)
             if clean_id in dismissed_set:
                 continue
 
             progress = float(item.progress_percent or 0.0)
             seconds = float(item.timestamp_seconds or 0.0)
             duration = float(item.duration_seconds or 0.0)
-            escaped_id = _escape_like(clean_id)
 
             if progress >= 90.0 or (duration > 60 and seconds >= duration - 25):
-                db.query(models.ContinueWatching).filter(
-                    models.ContinueWatching.profile_id == active_profile.id,
-                    (models.ContinueWatching.media_id == clean_id)
-                    | (models.ContinueWatching.media_id == raw_id)
-                    | (models.ContinueWatching.media_id.like(f"{escaped_id}\\_%", escape="\\"))
-                    | (models.ContinueWatching.media_id.like(f"{escaped_id}-%", escape="\\")),
-                ).delete(synchronize_session=False)
+                for row in cw_by_clean_id.pop(clean_id, []):
+                    db.delete(row)
                 continue
 
             if progress <= 0 and seconds <= 0:
@@ -161,19 +176,16 @@ def sync_user_data(
                 except Exception:
                     incoming_time = None
 
-            if s_num is None and ep_num is None:
-                existing = db.query(models.ContinueWatching).filter(
-                    models.ContinueWatching.profile_id == active_profile.id,
-                    (models.ContinueWatching.media_id == clean_id) | (models.ContinueWatching.media_id == raw_id),
-                    (models.ContinueWatching.season.is_(None)) | (models.ContinueWatching.season == 0),
-                ).first()
-            else:
-                existing = db.query(models.ContinueWatching).filter(
-                    models.ContinueWatching.profile_id == active_profile.id,
-                    (models.ContinueWatching.media_id == clean_id) | (models.ContinueWatching.media_id == raw_id),
-                    models.ContinueWatching.season == s_num,
-                    models.ContinueWatching.episode == ep_num,
-                ).first()
+            candidates = cw_by_clean_id.get(clean_id, [])
+            existing = None
+            for row in candidates:
+                if s_num is None and ep_num is None:
+                    if row.season is None or row.season == 0:
+                        existing = row
+                        break
+                elif row.season == s_num and row.episode == ep_num:
+                    existing = row
+                    break
 
             clean_title = item.title.strip() if isinstance(item.title, str) and item.title.strip() else None
             if clean_title == "Untitled":
@@ -201,12 +213,13 @@ def sync_user_data(
                 if item.poster_path:
                     existing.poster_path = item.poster_path
 
-                db.query(models.ContinueWatching).filter(
-                    models.ContinueWatching.profile_id == active_profile.id,
-                    (models.ContinueWatching.media_id == clean_id) | (models.ContinueWatching.media_id == raw_id),
-                    models.ContinueWatching.id != existing.id,
-                ).delete(synchronize_session=False)
+                for row in candidates:
+                    if row is not existing:
+                        db.delete(row)
+                cw_by_clean_id[clean_id] = [existing]
             else:
+                for row in candidates:
+                    db.delete(row)
                 new_cw = models.ContinueWatching(
                     profile_id=active_profile.id,
                     media_id=clean_id,
@@ -221,30 +234,24 @@ def sync_user_data(
                     duration_seconds=duration,
                 )
                 db.add(new_cw)
-                db.flush()
-                db.query(models.ContinueWatching).filter(
-                    models.ContinueWatching.profile_id == active_profile.id,
-                    (models.ContinueWatching.media_id == clean_id) | (models.ContinueWatching.media_id == raw_id),
-                    models.ContinueWatching.id != new_cw.id,
-                ).delete(synchronize_session=False)
-        db.commit()
+                cw_by_clean_id[clean_id] = [new_cw]
 
     # 3. Ingest incoming watchlist (favorites)
+    existing_fav_keys = {
+        (f.media_type, _base_media_id(f.media_id))
+        for f in existing_fav_rows
+    }
     if payload.watchlist:
         for item in payload.watchlist:
             raw_id = str(item.media_id or item.id or "").strip()
             if not raw_id:
                 continue
-            clean_id = raw_id.split("_s")[0].split("-s")[0].split("_")[0].strip()
+            clean_id = _base_media_id(raw_id)
             eff_type = item.media_type or "movie"
+            fav_key = (eff_type, clean_id)
 
-            existing_fav = db.query(models.Favorite).filter(
-                models.Favorite.profile_id == active_profile.id,
-                models.Favorite.media_type == eff_type,
-                (models.Favorite.media_id == clean_id) | (models.Favorite.media_id == raw_id),
-            ).first()
-
-            if not existing_fav:
+            if fav_key not in existing_fav_keys:
+                existing_fav_keys.add(fav_key)
                 clean_fav_title = item.title.strip() if isinstance(item.title, str) and item.title.strip() else None
                 new_fav = models.Favorite(
                     profile_id=active_profile.id,
@@ -254,7 +261,8 @@ def sync_user_data(
                     poster_path=item.poster_path,
                 )
                 db.add(new_fav)
-        db.commit()
+
+    db.commit()
 
     # 4. Retrieve consolidated latest database state
     cw_items = (
